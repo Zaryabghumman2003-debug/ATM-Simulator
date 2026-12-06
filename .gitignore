@@ -1,0 +1,27 @@
+# Build outputs
+build/
+Debug/
+Release/
+x86/
+x64/
+*.obj
+*.ilk
+*.pdb
+*.lst
+*.tlog
+
+# Runtime data
+data/
+
+# Visual Studio cache / user files
+.vs/
+*.suo
+*.user
+*.sdf
+*.VC.db
+*.VC.opendb
+*.ipch
+
+# Unrelated Irvine textbook examples & UASM samples (keep core .inc/.lib and assembler binaries)
+tools/irvine/Irvine/Examples/
+tools/bin/Samples/

@@ -1,0 +1,30 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build ATM Simulator (MASM + Irvine32)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\build.bat",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build & Run ATM Simulator",
+            "type": "shell",
+            "command": "cmd.exe",
+            "args": ["/c", "start", "cmd", "/k", "\"${workspaceFolder}\\build.bat\" run"],
+            "group": "test",
+            "presentation": {
+                "reveal": "never"
+            }
+        }
+    ]
+}
+
