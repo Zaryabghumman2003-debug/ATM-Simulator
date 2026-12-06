@@ -225,7 +225,16 @@ function Run-AtmSession {
                 $logLines += "=== [$($step.Label)] => PROCESS ALREADY EXITED ==="
                 continue
             }
-            [ConsoleDriver]::SendKeysToConsole($hIn, $step.Keys)
+            if ($step.SleepBeforeMs) {
+                Start-Sleep -Milliseconds $step.SleepBeforeMs
+            }
+            $keysToSend = $step.Keys
+            if ($step.DynamicKeys) {
+                $keysToSend = & $step.DynamicKeys $screens
+            }
+            if ($keysToSend) {
+                [ConsoleDriver]::SendKeysToConsole($hIn, $keysToSend)
+            }
 
             $snap = ""
             if ($step.WaitFor) {
@@ -279,10 +288,12 @@ try {
         @{ Label = "TC4_Balance";        Keys = "1`r";     WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "Ack2";               Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenDeposit";        Keys = "2`r";     WaitMs = 250; WaitFor = "Enter deposit amount" },
-        @{ Label = "TC5_Deposit1000";    Keys = "1000`r";  WaitMs = 500; WaitFor = "Press any key" },
+        @{ Label = "CfmDeposit1000";     Keys = "1000`r";  WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "TC5_Deposit1000";    Keys = "y`r";     WaitMs = 500; WaitFor = "Press any key" },
         @{ Label = "Ack3";               Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenWithdraw1";      Keys = "3`r";     WaitMs = 250; WaitFor = "Enter withdrawal amount" },
-        @{ Label = "TC6_Withdraw2000";   Keys = "2000`r";  WaitMs = 500; WaitFor = "Press any key" },
+        @{ Label = "CfmWithdraw2000";    Keys = "2000`r";  WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "TC6_Withdraw2000";   Keys = "y`r";     WaitMs = 500; WaitFor = "Press any key" },
         @{ Label = "Ack4";               Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenWithdraw2";      Keys = "3`r";     WaitMs = 250; WaitFor = "Enter withdrawal amount" },
         @{ Label = "TC7_Insufficient";   Keys = "9000`r";  WaitMs = 250; WaitFor = "Press any key" },
@@ -295,8 +306,13 @@ try {
         @{ Label = "OpenWithdraw3";      Keys = "3`r";     WaitMs = 250; WaitFor = "Enter withdrawal amount" },
         @{ Label = "TC11_ZeroAmount";    Keys = "0`r";     WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "Ack8";               Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "OpenWithdrawCancel"; Keys = "3`r";     WaitMs = 250; WaitFor = "Enter withdrawal amount" },
+        @{ Label = "CfmWithdrawCancel";  Keys = "500`r";   WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "CancelWithdraw";     Keys = "n`r";     WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckCancel";          Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenWithdraw4";      Keys = "3`r";     WaitMs = 250; WaitFor = "Enter withdrawal amount" },
-        @{ Label = "TC8_ExactBalance";   Keys = "4000`r";  WaitMs = 500; WaitFor = "Press any key" },
+        @{ Label = "CfmWithdraw4000";    Keys = "4000`r";  WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "TC8_ExactBalance";   Keys = "y`r";     WaitMs = 500; WaitFor = "Press any key" },
         @{ Label = "Ack9";               Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "MiniStatement";      Keys = "7`r";     WaitMs = 300; WaitFor = "Press any key" },
         @{ Label = "BackFromStmt";       Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
@@ -319,6 +335,8 @@ try {
     Assert-StepContains $resA.Screens "TC10_NonNumeric"    "Invalid input!"                         "TC10: Rejects non-numeric amount 'abc'"
     Assert-StepContains $resA.Screens "TC10_NonNumeric"    "Current Balance \(Unchanged\)\s+:\s+PKR 4000" "TC10: Balance stays 4000 after 'abc'"
     Assert-StepContains $resA.Screens "TC11_ZeroAmount"    "Invalid amount!"                        "TC11: Rejects zero amount 0"
+    Assert-StepContains $resA.Screens "CancelWithdraw"     "Transaction cancelled before confirmation" "Tx Cancel: Declining confirmation cancels safely"
+    Assert-StepContains $resA.Screens "CancelWithdraw"     "Current Balance \(Unchanged\)\s+:\s+PKR 4000" "Tx Cancel: Balance stays 4000 after cancel"
     Assert-StepContains $resA.Screens "TC8_ExactBalance"   "Updated Balance:\s+PKR 0"               "TC8: Exact-balance withdrawal reduces balance to 0"
     Assert-StepContains $resA.Screens "MiniStatement"      "RECENT TRANSACTIONS \(MINI-STATEMENT\)" "Mini-Statement renders transaction history"
     Assert-StepContains $resA.Screens "MiniStatement"      "CASH DEPOSIT"                           "Mini-Statement logs Cash Deposit"
@@ -353,11 +371,13 @@ try {
     $stepsC = @(
         @{ Label = "LoginArham";     Keys = "1234`r";  WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenFastCash";   Keys = "5`r";     WaitMs = 250; WaitFor = "Select Fast Cash option" },
-        @{ Label = "FastCash500";    Keys = "1`r";     WaitMs = 500; WaitFor = "Press any key" },
+        @{ Label = "CfmFastCash";    Keys = "1`r";     WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "FastCash500";    Keys = "y`r";     WaitMs = 500; WaitFor = "Press any key" },
         @{ Label = "Ack1";           Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenTransfer";   Keys = "6`r";     WaitMs = 250; WaitFor = "Enter Recipient Card Number" },
         @{ Label = "Target1002";     Keys = "1002`r";  WaitMs = 200; WaitFor = "Enter Transfer Amount" },
-        @{ Label = "Transfer1500";   Keys = "1500`r";  WaitMs = 500; WaitFor = "Press any key" },
+        @{ Label = "CfmTransfer";    Keys = "1500`r";  WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "Transfer1500";   Keys = "y`r";     WaitMs = 500; WaitFor = "Press any key" },
         @{ Label = "Ack2";           Keys = "`r";      WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenSettings1";  Keys = "8`r";     WaitMs = 250; WaitFor = "Select setting option" },
         @{ Label = "SaveDisk";       Keys = "3`r";     WaitMs = 500; WaitFor = "Press any key" },
@@ -421,9 +441,314 @@ try {
     Assert-StepContains $resD3.Screens "INITIAL" "Card locked!" "Card #1001 stays locked across program restarts"
     if ($resD3.Exited) { $script:Passed++; Log-TestLine "  [PASS] Locked card session terminates cleanly on restart" }
     else { $script:Failed++; Log-TestLine "  [FAIL] Locked card session did not exit on restart" }
+
+    # =========================================================================
+    # SUITE E: Admin Dashboard, Account CRUD, Freeze, Fees, MinBal, PIN History, Inventory
+    # =========================================================================
+    Log-TestLine "`n>>> Suite E: Admin Account CRUD, Security Policies, Inventory & Analytics <<<"
+    $stepsE = @(
+        @{ Label = "OpenAdmin";       Keys = "a";          WaitMs = 250; WaitFor = "Enter Administrator ID" },
+        @{ Label = "AdminId";         Keys = "9999`r";     WaitMs = 200; WaitFor = "Enter Administrator Passcode" },
+        @{ Label = "AdminAuth";       Keys = "24680`r";    WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckAuth";         Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Admin unlock #1001 from Suite D
+        @{ Label = "OpenCtrls1";      Keys = "4`r";        WaitMs = 250; WaitFor = "Enter choice" },
+        @{ Label = "PickUnlock";      Keys = "5`r";        WaitMs = 200; WaitFor = "Enter Target Card Number" },
+        @{ Label = "AdminUnlock1001"; Keys = "1001`r";     WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckUnlock";       Keys = "`r";         WaitMs = 250; WaitFor = "ACCOUNT STATUS" },
+        @{ Label = "BackCtrls1";      Keys = "0`r";        WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Create new customer account #1006
+        @{ Label = "OpenCreate";      Keys = "1`r";        WaitMs = 250; WaitFor = "Customer Full Name" },
+        @{ Label = "NewName";         Keys = "Ali Raza`r"; WaitMs = 200; WaitFor = "Account Type" },
+        @{ Label = "NewType";         Keys = "1`r";        WaitMs = 200; WaitFor = "Initial 4-Digit PIN" },
+        @{ Label = "NewPin";          Keys = "5555`r";     WaitMs = 200; WaitFor = "Initial Opening Deposit" },
+        @{ Label = "Create1006";      Keys = "10000`r";    WaitMs = 400; WaitFor = "Press any key" },
+        @{ Label = "AckCreate";       Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Search by name
+        @{ Label = "OpenSearch";      Keys = "3`r";        WaitMs = 200; WaitFor = "Search by" },
+        @{ Label = "PickNameSrch";    Keys = "2`r";        WaitMs = 200; WaitFor = "Name Query" },
+        @{ Label = "SearchAli";       Keys = "Ali`r";      WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckSearch";       Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Freeze #1006
+        @{ Label = "OpenCtrls2";      Keys = "4`r";        WaitMs = 250; WaitFor = "Enter choice" },
+        @{ Label = "PickFreeze";      Keys = "3`r";        WaitMs = 200; WaitFor = "Enter Target Card Number" },
+        @{ Label = "Freeze1006";      Keys = "1006`r";     WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckFreeze";       Keys = "`r";         WaitMs = 250; WaitFor = "ACCOUNT STATUS" },
+        @{ Label = "BackCtrls2";      Keys = "0`r";        WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Configure Fee=50 and MinBalance=500
+        @{ Label = "OpenCfg1";        Keys = "12`r";       WaitMs = 250; WaitFor = "Select policy to modify" },
+        @{ Label = "PickFee";         Keys = "5`r";        WaitMs = 200; WaitFor = "Enter new value" },
+        @{ Label = "SetFee50";        Keys = "50`r";       WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckFee";          Keys = "`r";         WaitMs = 250; WaitFor = "SYSTEM & SECURITY POLICY" },
+        @{ Label = "PickMinBal";      Keys = "4`r";        WaitMs = 200; WaitFor = "Enter new value" },
+        @{ Label = "SetMinBal500";    Keys = "500`r";      WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckMinBal";       Keys = "`r";         WaitMs = 250; WaitFor = "SYSTEM & SECURITY POLICY" },
+        @{ Label = "BackCfg";         Keys = "0`r";        WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Replenish ATM Cash (+10 x 1000 = +10000)
+        @{ Label = "OpenRep";         Keys = "9`r";        WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckInv";          Keys = "`r";         WaitMs = 250; WaitFor = "Select Denomination" },
+        @{ Label = "RepDenom";        Keys = "2`r";        WaitMs = 200; WaitFor = "Quantity to Add" },
+        @{ Label = "RepOk";           Keys = "10`r";       WaitMs = 400; WaitFor = "replenished by PKR" },
+        @{ Label = "AckRep";          Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        # Analytics & Export Report
+        @{ Label = "Analytics";       Keys = "10`r";       WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckAnalytics";    Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "ExportSys";       Keys = "11`r";       WaitMs = 350; WaitFor = "Press any key" },
+        @{ Label = "AckExportSys";    Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "ExitAdmin";       Keys = "0`r";        WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        # Login unlocked #1001 & test frozen recipient, fee, min balance, PIN reuse
+        @{ Label = "Login1001";       Keys = "1234`r";     WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "OpenTfFrz";       Keys = "6`r";        WaitMs = 250; WaitFor = "Enter Recipient Card Number" },
+        @{ Label = "TfCard1006";      Keys = "1006`r";     WaitMs = 200; WaitFor = "Enter Transfer Amount" },
+        @{ Label = "TfAmtFrz";        Keys = "100`r";      WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "TfFrozenBlock";   Keys = "y`r";        WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckTfFrz";        Keys = "`r";         WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Test Transfer Fee (1000 + 50 = 1050 total debit from 3000 -> 1950)
+        @{ Label = "OpenTfFee";       Keys = "6`r";        WaitMs = 250; WaitFor = "Enter Recipient Card Number" },
+        @{ Label = "TfCard1002";      Keys = "1002`r";     WaitMs = 200; WaitFor = "Enter Transfer Amount" },
+        @{ Label = "TfAmt1000";       Keys = "1000`r";     WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "TfFeeOk";         Keys = "y`r";        WaitMs = 400; WaitFor = "Press any key" },
+        @{ Label = "AckTfFee";        Keys = "`r";         WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Test MinBalance=500 blocks withdrawing 1600 from 1950 (would leave 350 < 500)
+        @{ Label = "OpenWdMin";       Keys = "3`r";        WaitMs = 250; WaitFor = "Enter withdrawal amount" },
+        @{ Label = "WdMinCfm";        Keys = "1600`r";     WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "WdMinBlocked";    Keys = "y`r";        WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckWdMin";        Keys = "`r";         WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Test PIN Change (1234 -> 4567) & PIN Reuse Prevention (4567 -> 1234)
+        @{ Label = "OpenSet1";        Keys = "8`r";        WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "OpenChgPin1";     Keys = "1`r";        WaitMs = 250; WaitFor = "Enter Current 4-Digit PIN" },
+        @{ Label = "OldPin1";         Keys = "1234`r";     WaitMs = 200; WaitFor = "Enter New 4-Digit PIN" },
+        @{ Label = "NewPin1";         Keys = "4567`r";     WaitMs = 200; WaitFor = "Confirm New 4-Digit PIN" },
+        @{ Label = "PinChangedOk";    Keys = "4567`r";     WaitMs = 400; WaitFor = "Press any key" },
+        @{ Label = "AckChg1";         Keys = "`r";         WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "OpenSet2";        Keys = "8`r";        WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "OpenChgPin2";     Keys = "1`r";        WaitMs = 250; WaitFor = "Enter Current 4-Digit PIN" },
+        @{ Label = "OldPin2";         Keys = "4567`r";     WaitMs = 200; WaitFor = "Enter New 4-Digit PIN" },
+        @{ Label = "ReusePin";        Keys = "1234`r";     WaitMs = 200; WaitFor = "Confirm New 4-Digit PIN" },
+        @{ Label = "PinReuseBlock";   Keys = "1234`r";     WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckChg2";         Keys = "`r";         WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ChoiceExit";      Keys = "4`r";        WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";            Keys = "`r";         WaitMs = 350 }
+    )
+    $resE = Run-AtmSession -Steps $stepsE
+    if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_e.log"), $resE.LogText) }
+
+    Assert-StepContains $resE.Screens "AdminAuth"     "Administrator authenticated"         "Admin: Separate Admin authentication succeeds"
+    Assert-StepContains $resE.Screens "AdminUnlock1001" "Administrative operation completed" "Admin: Unlocks locked Card #1001"
+    Assert-StepContains $resE.Screens "Create1006"    "Assigned Card Number: #1006"       "Account Mgmt: Creates #1006 with auto card#"
+    Assert-StepContains $resE.Screens "SearchAli"     "Ali Raza"                          "Account Mgmt: Case-insensitive name search finds Ali Raza"
+    Assert-StepContains $resE.Screens "Freeze1006"    "Administrative operation completed" "Account Mgmt: Freezes Card #1006"
+    Assert-StepContains $resE.Screens "RepOk"         "replenished by PKR 10000"          "Inventory: Admin replenishes ATM cash (+10,000)"
+    Assert-StepContains $resE.Screens "Analytics"     "Total Registered Accounts\s+:\s+6" "Analytics: Reports 6 registered accounts"
+    Assert-StepContains $resE.Screens "ExportSys"     "Exported file: data\\system_report\.txt" "Admin: Exports system report"
+    Assert-StepContains $resE.Screens "TfFrozenBlock" "Account is FROZEN"                 "Transfer: Blocks transfer to frozen recipient #1006"
+    Assert-StepContains $resE.Screens "TfFeeOk"       "Updated Balance:\s+PKR 1950"       "Transfer Fee: Deducts 1000 + 50 fee (3000->1950)"
+    Assert-StepContains $resE.Screens "WdMinBlocked"  "breach minimum required balance"   "Min Balance: Enforces 500 PKR minimum balance rule"
+    Assert-StepContains $resE.Screens "PinChangedOk"  "Account PIN updated successfully"  "PIN Change: Updates PIN 1234 -> 4567"
+    Assert-StepContains $resE.Screens "PinReuseBlock" "Cannot reuse current or recent 3 PINs" "PIN History: Prevents reusing old PIN 1234"
+    $sysRepTxt = Join-Path $ProjectRoot "data\system_report.txt"
+    if ((Test-Path $sysRepTxt) -and ((Get-Content $sysRepTxt -Raw) -notmatch "4567|24680")) {
+        $script:Passed++; Log-TestLine "  [PASS] System Report: Exists on disk and leaks zero PINs/passcodes"
+    } else {
+        $script:Failed++; Log-TestLine "  [FAIL] System Report missing or leaked secret"
+    }
+
+    # =========================================================================
+    # SUITE F: Cardless OTP, QR Simulation, Statement Export, Roman Urdu & Suspicious Review
+    # =========================================================================
+    Log-TestLine "`n>>> Suite F: Cardless OTP, QR Pay, TXT/CSV Export, Roman Urdu & Suspicious Alerts <<<"
+    $stepsF = @(
+        @{ Label = "Login4567";      Keys = "4567`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        # Cardless OTP Generate 500
+        @{ Label = "OpenHub1";       Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        @{ Label = "OpenCl";         Keys = "1`r";    WaitMs = 250; WaitFor = "CARDLESS WITHDRAWAL" },
+        @{ Label = "PickGenOtp";     Keys = "1`r";    WaitMs = 200; WaitFor = "Withdrawal Amount" },
+        @{ Label = "GenOtp500";      Keys = "500`r";  WaitMs = 350; WaitFor = "Press any key" },
+        @{ Label = "AckGenOtp";      Keys = "`r";     WaitMs = 250; WaitFor = "CARDLESS WITHDRAWAL" },
+        # Redeem OTP
+        @{ Label = "PickRedOtp";     Keys = "2`r";    WaitMs = 200; WaitFor = "Enter Account Card Number" },
+        @{ Label = "RedCard";        Keys = "1001`r"; WaitMs = 200; WaitFor = "Enter 6-Digit OTP" },
+        @{ Label = "RedeemOk";       WaitMs = 450; WaitFor = "Press any key"; DynamicKeys = {
+            param($scr)
+            if ($scr["GenOtp500"] -match "Temporary 6-Digit OTP\s+:\s+(\d{6})") { return ($Matches[1] + "`r") }
+            return "000000`r"
+        }},
+        @{ Label = "AckRedeem";      Keys = "`r";     WaitMs = 250; WaitFor = "CARDLESS WITHDRAWAL" },
+        # Attempt OTP reuse
+        @{ Label = "PickRedReuse";   Keys = "2`r";    WaitMs = 200; WaitFor = "Enter Account Card Number" },
+        @{ Label = "RedReuseCard";   Keys = "1001`r"; WaitMs = 200; WaitFor = "Enter 6-Digit OTP" },
+        @{ Label = "RedeemReuse";    WaitMs = 300; WaitFor = "Press any key"; DynamicKeys = {
+            param($scr)
+            if ($scr["GenOtp500"] -match "Temporary 6-Digit OTP\s+:\s+(\d{6})") { return ($Matches[1] + "`r") }
+            return "000000`r"
+        }},
+        @{ Label = "AckReuse";       Keys = "`r";     WaitMs = 250; WaitFor = "CARDLESS WITHDRAWAL" },
+        @{ Label = "BackFromCl";     Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        # QR Generate 1000 for #1001
+        @{ Label = "OpenQr1";        Keys = "2`r";    WaitMs = 250; WaitFor = "QR TRANSACTION" },
+        @{ Label = "PickGenQr";      Keys = "1`r";    WaitMs = 200; WaitFor = "Requested QR Amount" },
+        @{ Label = "GenQr1000";      Keys = "1000`r"; WaitMs = 350; WaitFor = "Press any key" },
+        @{ Label = "AckGenQr";       Keys = "`r";     WaitMs = 250; WaitFor = "QR TRANSACTION" },
+        @{ Label = "BackFromQr1";    Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        @{ Label = "BackToMain1";    Keys = "0`r";    WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Switch to #1002 (PIN 4321) and pay via QR payload
+        @{ Label = "OpenSetSw";      Keys = "8`r";    WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "PickSw";         Keys = "2`r";    WaitMs = 250; WaitFor = "Enter Card Number" },
+        @{ Label = "Sw1002";         Keys = "1002`r"; WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckSw";          Keys = "`r";     WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Login1002";      Keys = "4321`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "OpenHub2";       Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        @{ Label = "OpenQr2";        Keys = "2`r";    WaitMs = 250; WaitFor = "QR TRANSACTION" },
+        @{ Label = "PickPayQr";      Keys = "2`r";    WaitMs = 200; WaitFor = "Paste/Enter QR Payload" },
+        @{ Label = "CfmPayQr";       WaitMs = 250; WaitFor = "Confirm transaction"; DynamicKeys = {
+            param($scr)
+            if ($scr["GenQr1000"] -match "(ATMQR\|REF=QR\d+\|TO=\d+\|AMT=\d+\|CUR=PKR)") { return ($Matches[1] + "`r") }
+            return "INVALID`r"
+        }},
+        @{ Label = "QrPayOk";        Keys = "y`r";    WaitMs = 450; WaitFor = "Press any key" },
+        @{ Label = "AckQrPay";       Keys = "`r";     WaitMs = 250; WaitFor = "QR TRANSACTION" },
+        @{ Label = "BackFromQr2";    Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        # Export Customer Statement TXT & CSV
+        @{ Label = "OpenStmts";      Keys = "3`r";    WaitMs = 250; WaitFor = "STATEMENTS, SEARCH" },
+        @{ Label = "PickExpTxt";     Keys = "3`r";    WaitMs = 200; WaitFor = "Start Date" },
+        @{ Label = "ExpTxtS";        Keys = "0`r";    WaitMs = 200; WaitFor = "End Date" },
+        @{ Label = "ExpTxtOk";       Keys = "0`r";    WaitMs = 350; WaitFor = "Press any key" },
+        @{ Label = "AckExpTxt";      Keys = "`r";     WaitMs = 250; WaitFor = "STATEMENTS, SEARCH" },
+        @{ Label = "PickExpCsv";     Keys = "4`r";    WaitMs = 200; WaitFor = "Start Date" },
+        @{ Label = "ExpCsvS";        Keys = "0`r";    WaitMs = 200; WaitFor = "End Date" },
+        @{ Label = "ExpCsvOk";       Keys = "0`r";    WaitMs = 350; WaitFor = "Press any key" },
+        @{ Label = "AckExpCsv";      Keys = "`r";     WaitMs = 250; WaitFor = "STATEMENTS, SEARCH" },
+        @{ Label = "BackFromSt";     Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
+        @{ Label = "BackToMain2";    Keys = "0`r";    WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Suspicious Large Deposit (55000 >= 50000 threshold)
+        @{ Label = "OpenDepBig";     Keys = "2`r";    WaitMs = 250; WaitFor = "Enter deposit amount" },
+        @{ Label = "CfmDepBig";      Keys = "55000`r"; WaitMs = 200; WaitFor = "Confirm transaction" },
+        @{ Label = "DepBigOk";       Keys = "y`r";    WaitMs = 450; WaitFor = "Press any key" },
+        @{ Label = "AckDepBig";      Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        # Language Toggle -> Roman Urdu & back to English
+        @{ Label = "OpenSetLang1";   Keys = "8`r";    WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "ToggleUrdu";     Keys = "5`r";    WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "RomanUrduMenu";  Keys = "`r";     WaitMs = 300; WaitFor = "MUAMLA MUNTAKHIB KAREIN" },
+        @{ Label = "OpenSetLang2";   Keys = "8`r";    WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "ToggleEnglish";  Keys = "5`r";    WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "EnglishMenu";    Keys = "`r";     WaitMs = 300; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ChoiceExit";     Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";           Keys = "`r";     WaitMs = 350 }
+    )
+    $resF = Run-AtmSession -Steps $stepsF
+    if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_f.log"), $resF.LogText) }
+
+    Assert-StepContains $resF.Screens "GenOtp500"     "Temporary 6-Digit OTP\s+:\s+\d{6}" "Cardless: Generates 6-digit OTP"
+    Assert-StepContains $resF.Screens "RedeemOk"      "Cardless OTP verified"             "Cardless: Redeems valid OTP & dispenses cash"
+    Assert-StepContains $resF.Screens "RedeemReuse"   "already been redeemed"             "Cardless: Prevents OTP reuse"
+    Assert-StepContains $resF.Screens "GenQr1000"     "ATMQR\|REF=QR\d+\|TO=1001\|AMT=1000\|CUR=PKR" "QR: Generates valid payload + ASCII matrix"
+    Assert-StepContains $resF.Screens "QrPayOk"       "QR Payment completed"              "QR: Executes atomic QR payment (#1002->#1001)"
+    Assert-StepContains $resF.Screens "ExpTxtOk"      "statement_export\.txt"             "Export: Writes TXT account statement"
+    Assert-StepContains $resF.Screens "ExpCsvOk"      "statement_export\.csv"             "Export: Writes CSV account statement"
+    Assert-StepContains $resF.Screens "DepBigOk"      "\[SECURITY NOTICE\]"               "Suspicious: Flags large 55,000 PKR deposit"
+    Assert-StepContains $resF.Screens "RomanUrduMenu" "MUAMLA MUNTAKHIB KAREIN"           "i18n: Switches UI cleanly to Roman Urdu"
+    Assert-StepContains $resF.Screens "EnglishMenu"   "SELECT A TRANSACTION"              "i18n: Switches UI cleanly back to English"
+
+    # =========================================================================
+    # SUITE G: Security Timeout, Temp Lock Expiry, Backup Recovery & V1 Migration
+    # =========================================================================
+    Log-TestLine "`n>>> Suite G: Temp Lock Expiry, Session Timeout, Backup Recovery & V1 Migration <<<"
+
+    # G1: Configure 2s lock duration & 2s session timeout, do 2 saves so .bak exists, then test timeout
+    $stepsG1 = @(
+        @{ Label = "OpenAdmin";   Keys = "a";     WaitMs = 250; WaitFor = "Enter Administrator ID" },
+        @{ Label = "AdminId";     Keys = "9999`r"; WaitMs = 200; WaitFor = "Enter Administrator Passcode" },
+        @{ Label = "AdminAuth";   Keys = "24680`r"; WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckAuth";     Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "OpenCfg";     Keys = "12`r";  WaitMs = 250; WaitFor = "Select policy" },
+        @{ Label = "PickLockD";   Keys = "6`r";   WaitMs = 200; WaitFor = "Enter new value" },
+        @{ Label = "SetLock2";    Keys = "2`r";   WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckLock";     Keys = "`r";    WaitMs = 250; WaitFor = "SYSTEM & SECURITY POLICY" },
+        @{ Label = "PickTmo";     Keys = "7`r";   WaitMs = 200; WaitFor = "Enter new value" },
+        @{ Label = "SetTmo2";     Keys = "2`r";   WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckTmo";      Keys = "`r";    WaitMs = 250; WaitFor = "SYSTEM & SECURITY POLICY" },
+        @{ Label = "BackCfg";     Keys = "0`r";   WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "SaveAll1";    Keys = "13`r";  WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckSave1";    Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "SaveAll2";    Keys = "13`r";  WaitMs = 300; WaitFor = "Press any key" },
+        @{ Label = "AckSave2";    Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
+        @{ Label = "ExitAdmin";   Keys = "0`r";   WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Login4567";   Keys = "4567`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "TimeoutHit";  Keys = "";       SleepBeforeMs = 2600; WaitMs = 400; WaitFor = "Session timed out" },
+        @{ Label = "AckTimeout";  Keys = "`r";     WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Lock1";       Keys = "9999`r"; WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckL1";       Keys = "`r";    WaitMs = 200; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Lock2";       Keys = "8888`r"; WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckL2";       Keys = "`r";    WaitMs = 200; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Lock3";       Keys = "7777`r"; WaitMs = 300 },
+        @{ Label = "Exit";        Keys = "`r";    WaitMs = 350 }
+    )
+    $resG1 = Run-AtmSession -Steps $stepsG1
+    if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_g1.log"), $resG1.LogText) }
+
+    Assert-StepContains $resG1.Screens "TimeoutHit" "Session timed out due to inactivity" "Security: Inactivity session timeout triggers auto-logout"
+    Assert-StepContains $resG1.Screens "Lock3"      "Card locked!"                       "Security: 3 strikes trigger 2-second temporary lock"
+
+    # Wait 3 seconds for 2s temp lock to expire, and ALSO corrupt primary accounts.dat to test .bak recovery!
+    Start-Sleep -Seconds 3
+    $bakPath = Join-Path $ProjectRoot "data\accounts.bak"
+    [System.IO.File]::WriteAllBytes($DataFile, [byte[]](1,2,3,4,5,6,7,8,9,10))
+
+    $stepsG2 = @(
+        @{ Label = "LoginAfterExp"; Keys = "4567`r"; WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "BalAfterRec";   Keys = "1`r";    WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckBal";        Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ChoiceExit";    Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";          Keys = "`r";     WaitMs = 350 }
+    )
+    $resG2 = Run-AtmSession -Steps $stepsG2
+    if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_g2.log"), $resG2.LogText) }
+
+    Assert-StepContains $resG2.Screens "INITIAL"       "repaired from valid backup"  "File Recovery: Corrupt accounts.dat auto-recovered from .bak"
+    Assert-StepContains $resG2.Screens "LoginAfterExp" "SELECT A TRANSACTION"        "Security: Temp lock auto-expired after lockDurationSec"
+
+    # G3: Legacy v1 (240-byte) accounts.dat safe migration test
+    Get-ChildItem (Join-Path $ProjectRoot "data") -File | Remove-Item -Force -ErrorAction SilentlyContinue
+    $v1Bytes = New-Object byte[] 240
+    $ms = New-Object System.IO.MemoryStream(,$v1Bytes)
+    $bw = New-Object System.IO.BinaryWriter($ms)
+    $v1Cards = @(
+        @{ Card=1001; Pin=1234; Bal=7777; Name="Muhammad Arham" },
+        @{ Card=1002; Pin=4321; Bal=12000; Name="Saad Shamsi" },
+        @{ Card=1003; Pin=5678; Bal=8500; Name="Zaryab Naveed" },
+        @{ Card=1004; Pin=2468; Bal=15000; Name="Laiba Ayaz" },
+        @{ Card=1005; Pin=1357; Bal=9500; Name="Filza Talat" }
+    )
+    foreach ($c in $v1Cards) {
+        $bw.Write([uint32]$c.Card)
+        $bw.Write([uint32]$c.Pin)
+        $bw.Write([uint32]$c.Bal)
+        $bw.Write([uint32]0)
+        $bw.Write([uint32]0)
+        $bw.Write([uint32]0)
+        $nb = New-Object byte[] 24
+        $rawName = [System.Text.Encoding]::ASCII.GetBytes($c.Name)
+        [Array]::Copy($rawName, $nb, [Math]::Min($rawName.Length, 23))
+        $bw.Write($nb)
+    }
+    $bw.Flush(); $bw.Dispose(); $ms.Dispose()
+    [System.IO.File]::WriteAllBytes($DataFile, $v1Bytes)
+
+    $stepsG3 = @(
+        @{ Label = "LoginMigrated"; Keys = "1234`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "BalMigrated";   Keys = "1`r";    WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckBalMig";     Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ChoiceExit";    Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";          Keys = "`r";     WaitMs = 350 }
+    )
+    $resG3 = Run-AtmSession -Steps $stepsG3
+    if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_g3.log"), $resG3.LogText) }
+
+    Assert-StepContains $resG3.Screens "INITIAL"     "migrated to v2 format"                      "Migration: Legacy 240-byte v1 accounts.dat auto-migrated"
+    Assert-StepContains $resG3.Screens "BalMigrated" "Current Available Balance\s+:\s+PKR 7777"  "Migration: Preserves legacy v1 balance PKR 7777"
 } finally {
     # Always restore clean factory state after test run
-    Remove-Item $DataFile -ErrorAction SilentlyContinue
+    Get-ChildItem (Join-Path $ProjectRoot "data") -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 $summaryLine = "  TEST SUMMARY: {0} PASSED, {1} FAILED" -f $script:Passed, $script:Failed

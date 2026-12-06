@@ -1,19 +1,26 @@
 ; =============================================================================
 ; File:        src/validator.asm
-; Module:      M3 - Crash-Proof Input Parser & Carry-Flag Validation Shield
+; Module:      M3 - Crash-Proof Input Parser, Timeout Monitor & Validation Shield
 ; Description: Implements strict ASCII-to-32-bit unsigned integer parsing using
-;              register operations and processor flags (CF, ZF). Rejects empty
-;              lines, alphabetic/special characters (e.g., "abc", "12abc",
-;              "-50"), and 32-bit arithmetic overflows (> 4,294,967,295).
+;              register operations and processor flags (CF, ZF), trimmed string
+;              input, Y/N confirmation, and non-flushing console key reading
+;              with GetTickCount session inactivity timeout monitoring.
 ; =============================================================================
 
 .data
-    valInputBuf             BYTE    64 DUP(0)
+    valInputBuf             BYTE    128 DUP(0)
     gConsoleModeFlags       DWORD   0
     gIsInteractiveConsole   DWORD   1           ; 1 = Live Console, 0 = Piped Stdin
     gStdinHandle            HANDLE  0
     gKeyRecord              INPUT_RECORD <>
     gEventsRead             DWORD   0
+    gEventCount             DWORD   0
+
+    ; Session inactivity timeout tracking (GetTickCount milliseconds)
+    gSessionActive          DWORD   0
+    gSessionTimedOut        DWORD   0
+    gLastActivityTick       DWORD   0
+    gInputWasCancel         DWORD   0           ; 1 if user typed 'c'/'C' to cancel
 
 .code
 
@@ -37,18 +44,84 @@ NonInteractive:
     mov gIsInteractiveConsole, 0
 
 DetectDone:
+    INVOKE GetTickCount
+    mov gLastActivityTick, eax
     pop eax
     ret
 Val_DetectConsoleMode ENDP
 
 ; -----------------------------------------------------------------------------
+; Val_TouchActivity
+; Records current GetTickCount as last user interaction timestamp.
+; Preserves: All registers
+; -----------------------------------------------------------------------------
+Val_TouchActivity PROC
+    push eax
+    push ecx
+    push edx
+    INVOKE GetTickCount
+    mov gLastActivityTick, eax
+    pop edx
+    pop ecx
+    pop eax
+    ret
+Val_TouchActivity ENDP
+
+; -----------------------------------------------------------------------------
+; Val_CheckSessionTimeout
+; Checks whether an active interactive session exceeded configured timeout.
+; Returns: CF = 1 if timed out (gSessionTimedOut = 1), CF = 0 otherwise.
+; Preserves: All registers
+; -----------------------------------------------------------------------------
+Val_CheckSessionTimeout PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+
+    cmp gSessionActive, 1
+    jne NotTimedOut
+    cmp gIsInteractiveConsole, 1
+    jne NotTimedOut
+
+    ; Note: gSysConfig is defined in history_store.asm
+    mov eax, gSysConfig.sessionTimeoutSec
+    cmp eax, 0
+    je NotTimedOut
+
+    ; Convert timeout seconds -> milliseconds (EAX = sec * 1000)
+    mov ebx, 1000
+    mul ebx
+    mov ebx, eax                                ; EBX = timeout threshold ms
+
+    INVOKE GetTickCount
+    sub eax, gLastActivityTick                  ; Unsigned wrap-safe elapsed ms
+    cmp eax, ebx
+    jb NotTimedOut
+
+    mov gSessionTimedOut, 1
+    stc
+    jmp TimeoutChkDone
+
+NotTimedOut:
+    clc
+
+TimeoutChkDone:
+    pop edx
+    pop ecx
+    pop ebx
+    pop eax
+    ret
+Val_CheckSessionTimeout ENDP
+
+; -----------------------------------------------------------------------------
 ; Val_ReadKeyNoFlush
 ; Reads a single key-down ASCII character from the console input queue WITHOUT
-; calling FlushConsoleInputBuffer (avoiding Irvine32 ReadChar's dropped-key
-; issue during fast typing on the 4-digit PIN pad).
+; calling FlushConsoleInputBuffer. Polls with inactivity timeout when active.
 ;
 ; Receives: Nothing
-; Returns:  AL = ASCII character of key pressed (non-zero)
+; Returns:  If success: CF = 0, AL = ASCII character (non-zero)
+;           If timeout: CF = 1, EAX = 0 (gSessionTimedOut = 1)
 ; Preserves: EBX, ECX, EDX, ESI, EDI
 ; -----------------------------------------------------------------------------
 Val_ReadKeyNoFlush PROC
@@ -57,6 +130,26 @@ Val_ReadKeyNoFlush PROC
     push edx
 
 WaitNextEvent:
+    ; Check session inactivity timeout if session is active
+    cmp gSessionActive, 1
+    jne ReadDirectly
+    cmp gIsInteractiveConsole, 1
+    jne ReadDirectly
+
+PollLoop:
+    call Val_CheckSessionTimeout
+    jc KeyTimeout
+
+    INVOKE GetNumberOfConsoleInputEvents, gStdinHandle, ADDR gEventCount
+    cmp eax, 0
+    je ReadDirectly
+    cmp gEventCount, 0
+    ja ReadDirectly
+
+    INVOKE Sleep, 35
+    jmp PollLoop
+
+ReadDirectly:
     INVOKE ReadConsoleInput, gStdinHandle, ADDR gKeyRecord, 1, ADDR gEventsRead
     cmp eax, 0
     je KeyReadErr
@@ -66,12 +159,21 @@ WaitNextEvent:
     je WaitNextEvent
 
     movzx eax, gKeyRecord.Event.uChar.AsciiChar
-    cmp al, 0                                   ; Ignore pure modifier keys (Shift/Ctrl/Arrows)
+    cmp al, 0                                   ; Ignore pure modifier keys
     je WaitNextEvent
+
+    call Val_TouchActivity
+    clc
     jmp KeyDone
 
 KeyReadErr:
     mov eax, 0Dh                                ; Fallback Enter on handle close
+    clc
+    jmp KeyDone
+
+KeyTimeout:
+    xor eax, eax
+    stc
 
 KeyDone:
     pop edx
@@ -79,6 +181,86 @@ KeyDone:
     pop ebx
     ret
 Val_ReadKeyNoFlush ENDP
+
+; -----------------------------------------------------------------------------
+; Val_ReadLineWithTimeout
+; Reads a console line using ReadString while checking session timeout first.
+; In interactive mode when session active, waits for first char via GetNumberOfConsoleInputEvents.
+; Receives: EDX = buffer, ECX = max chars
+; Returns:  EAX = chars read, CF = 1 on timeout (gSessionTimedOut=1), CF = 0 ok
+; -----------------------------------------------------------------------------
+Val_ReadLineWithTimeout PROC
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    cmp gSessionActive, 1
+    jne DoReadStr
+    cmp gIsInteractiveConsole, 1
+    jne DoReadStr
+
+    mov esi, edx                                ; ESI = destination buffer
+    mov ebx, ecx                                ; EBX = max chars
+    xor edi, edi                                ; EDI = current char count
+
+IntLineLoop:
+    call Val_ReadKeyNoFlush                     ; Polls timeout every 35ms
+    jc LineTimeout
+
+    cmp al, 0Dh                                 ; ENTER finishes line
+    je IntLineEnter
+    cmp al, 08h                                 ; BACKSPACE erases last char
+    je IntLineBksp
+    cmp al, 20h                                 ; Ignore other control chars
+    jb IntLineLoop
+    cmp edi, ebx
+    jae IntLineLoop
+
+    mov BYTE PTR [esi + edi], al
+    inc edi
+    call WriteChar
+    jmp IntLineLoop
+
+IntLineBksp:
+    cmp edi, 0
+    je IntLineLoop
+    dec edi
+    mov al, 08h
+    call WriteChar
+    mov al, ' '
+    call WriteChar
+    mov al, 08h
+    call WriteChar
+    jmp IntLineLoop
+
+IntLineEnter:
+    call Crlf
+    mov BYTE PTR [esi + edi], 0
+    mov eax, edi
+    clc
+    jmp LineExit
+
+DoReadStr:
+    call ReadString                             ; EAX = character count read
+    call Val_TouchActivity
+    clc
+    jmp LineExit
+
+LineTimeout:
+    mov BYTE PTR [esi], 0
+    xor eax, eax
+    stc
+
+LineExit:
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+Val_ReadLineWithTimeout ENDP
 
 ; -----------------------------------------------------------------------------
 ; Val_ReadSafeUint
@@ -97,12 +279,13 @@ Val_ReadSafeUint PROC
     push esi
     push edi
 
-    ; Clear first byte before reading
+    mov gInputWasCancel, 0
     mov BYTE PTR [valInputBuf], 0
 
     mov edx, OFFSET valInputBuf
     mov ecx, (SIZEOF valInputBuf - 1)
-    call ReadString                             ; EAX = character count read
+    call Val_ReadLineWithTimeout                ; EAX = character count read
+    jc ParseInvalid                             ; Timeout -> abort cleanly
     cmp eax, 0
     je ParseInvalid                             ; Empty input or EOF
 
@@ -115,10 +298,27 @@ SkipLeadWs:
     je NextLeadWs
     cmp al, 09h
     je NextLeadWs
-    jmp CheckFirstChar
+    jmp CheckCancelChar
 NextLeadWs:
     inc esi
     jmp SkipLeadWs
+
+CheckCancelChar:
+    mov al, BYTE PTR [esi]
+    cmp al, 'c'
+    je MarkCancelMaybe
+    cmp al, 'C'
+    je MarkCancelMaybe
+    jmp CheckFirstChar
+MarkCancelMaybe:
+    cmp BYTE PTR [esi + 1], 0
+    je SetCancelFlag
+    cmp BYTE PTR [esi + 1], ' '
+    je SetCancelFlag
+    jmp CheckFirstChar
+SetCancelFlag:
+    mov gInputWasCancel, 1
+    jmp ParseInvalid
 
 CheckFirstChar:
     ; Must have at least one decimal digit ('0'..'9')
@@ -192,3 +392,164 @@ ParseExit:
     pop ebx
     ret
 Val_ReadSafeUint ENDP
+
+; -----------------------------------------------------------------------------
+; Val_ReadStringLine
+; Reads a trimmed non-empty ASCII string into caller buffer.
+;
+; Receives: EDX = Destination buffer pointer
+;           ECX = Max capacity (including null terminator)
+; Returns:  If valid: CF = 0, EAX = Trimmed string length
+;           If empty/invalid/timeout: CF = 1, EAX = 0
+; Preserves: EBX, ECX, EDX, ESI, EDI
+; -----------------------------------------------------------------------------
+Val_ReadStringLine PROC
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov BYTE PTR [valInputBuf], 0
+    push edx
+    push ecx
+    mov edx, OFFSET valInputBuf
+    mov ecx, (SIZEOF valInputBuf - 1)
+    call Val_ReadLineWithTimeout
+    pop ecx
+    pop edi                                     ; EDI = dest buffer
+    jc StrInvalid
+
+    mov esi, OFFSET valInputBuf
+StrSkipLead:
+    mov al, BYTE PTR [esi]
+    cmp al, ' '
+    je StrNextLead
+    cmp al, 09h
+    je StrNextLead
+    jmp StrFindEnd
+StrNextLead:
+    inc esi
+    jmp StrSkipLead
+
+StrFindEnd:
+    cmp BYTE PTR [esi], 0
+    je StrInvalid
+
+    ; Copy up to (ECX - 1) chars into EDI
+    dec ecx                                     ; Max copyable chars
+    xor ebx, ebx                                ; EBX = length copied
+StrCopyLoop:
+    cmp ebx, ecx
+    jae StrTrimTrail
+    mov al, BYTE PTR [esi]
+    cmp al, 0
+    je StrTrimTrail
+    cmp al, 0Dh
+    je StrTrimTrail
+    cmp al, 0Ah
+    je StrTrimTrail
+    mov BYTE PTR [edi + ebx], al
+    inc esi
+    inc ebx
+    jmp StrCopyLoop
+
+StrTrimTrail:
+    cmp ebx, 0
+    je StrInvalid
+    mov al, BYTE PTR [edi + ebx - 1]
+    cmp al, ' '
+    je StrDropLast
+    cmp al, 09h
+    je StrDropLast
+    jmp StrTerminate
+StrDropLast:
+    dec ebx
+    jmp StrTrimTrail
+
+StrTerminate:
+    mov BYTE PTR [edi + ebx], 0
+    mov eax, ebx
+    clc
+    jmp StrDone
+
+StrInvalid:
+    mov BYTE PTR [edi], 0
+    xor eax, eax
+    stc
+
+StrDone:
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+Val_ReadStringLine ENDP
+
+; -----------------------------------------------------------------------------
+; Val_ReadConfirmYN
+; Reads Y/N confirmation line.
+; Returns: CF = 0, EAX = 1 (Yes) or 0 (No); CF = 1 if invalid/timeout
+; Preserves: EBX, ECX, EDX, ESI
+; -----------------------------------------------------------------------------
+Val_ReadConfirmYN PROC
+    push ebx
+    push ecx
+    push edx
+    push esi
+
+    mov BYTE PTR [valInputBuf], 0
+    mov edx, OFFSET valInputBuf
+    mov ecx, (SIZEOF valInputBuf - 1)
+    call Val_ReadLineWithTimeout
+    jc YnInvalid
+    cmp eax, 0
+    je YnInvalid
+
+    mov esi, OFFSET valInputBuf
+YnSkipWs:
+    mov al, BYTE PTR [esi]
+    cmp al, ' '
+    je YnNextWs
+    cmp al, 09h
+    je YnNextWs
+    jmp YnCheckChar
+YnNextWs:
+    inc esi
+    jmp YnSkipWs
+
+YnCheckChar:
+    mov al, BYTE PTR [esi]
+    cmp al, 'y'
+    je YnYes
+    cmp al, 'Y'
+    je YnYes
+    cmp al, '1'
+    je YnYes
+    cmp al, 'n'
+    je YnNo
+    cmp al, 'N'
+    je YnNo
+    cmp al, '0'
+    je YnNo
+    jmp YnInvalid
+
+YnYes:
+    mov eax, 1
+    clc
+    jmp YnDone
+YnNo:
+    xor eax, eax
+    clc
+    jmp YnDone
+YnInvalid:
+    xor eax, eax
+    stc
+YnDone:
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+Val_ReadConfirmYN ENDP

@@ -81,9 +81,16 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="include\config.inc" />
+    <None Include="include\strings_i18n.inc" />
+    <None Include="src\account_manager.asm" />
+    <None Include="src\admin.asm" />
+    <None Include="src\analytics.asm" />
     <None Include="src\auth.asm" />
+    <None Include="src\cardless.asm" />
     <None Include="src\cash_dispenser.asm" />
     <None Include="src\history_store.asm" />
+    <None Include="src\qr_engine.asm" />
+    <None Include="src\security.asm" />
     <None Include="src\tx_engine.asm" />
     <None Include="src\ui_console.asm" />
     <None Include="src\validator.asm" />

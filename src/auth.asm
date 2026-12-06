@@ -3,8 +3,8 @@
 ; Module:      M4 - Masked PIN Pad, Multi-Account Card Selector & Auth Flow
 ; Description: Implements hardware-style masked 4-digit PIN entry (****) with
 ;              Backspace & Escape (CLEAR) support, Tab-key multi-account card
-;              switching (Cards 1001..1005), 3-attempt card lock enforcement,
-;              and authenticated PIN change UI.
+;              switching, 3-attempt card lock enforcement, re-authentication,
+;              and authenticated PIN change UI with PIN history verification.
 ; =============================================================================
 
 .data
@@ -12,20 +12,23 @@
     szInsertedCard      BYTE "   Inserted Card : #", 0
     szInsertedHolder    BYTE " (", 0
     szCloseParen        BYTE ")", 0
-    szTabHint           BYTE "   [Tip] Press TAB before typing to insert another card (1001-1005)", 0
+    szTabHint           BYTE "   [Shortcuts] TAB: Switch Card | C: Cardless OTP | A: Admin | L: Language", 0
+    szLockedHint        BYTE "   [Options] TAB: Switch Card | A: Admin Unlock | ENTER: Exit", 0
     szKeypadHint        BYTE "   [Keypad] Digits 0-9 | BACKSPACE: Erase | ESC: Clear | ENTER: Submit", 0
     szEnterPinPrompt    BYTE "   Enter 4-Digit PIN: ", 0
     szAttemptsLeft      BYTE "   Remaining attempts before card lock: ", 0
-    szPinLenErr         BYTE "   [ERROR] PIN must be a 4-digit number.", 0
+    szPinLenErr         BYTE "   [ERROR] PIN must be a 4-digit number (1000-9999).", 0
     szMaskedEcho        BYTE "****", 0
 
     ; Card Switcher Dialog Strings
-    szCardListHdr       BYTE " |                  AVAILABLE DEMO BANKING CARDS                      |", 0
+    szCardListHdr       BYTE " |                   REGISTERED BANKING ACCOUNTS                      |", 0
     szCardRowPrefix     BYTE "     Card #", 0
     szCardDash          BYTE "  -  ", 0
     szBadgeActive       BYTE "  [ACTIVE]", 0
     szBadgeLocked       BYTE "  [LOCKED]", 0
-    szPromptCardNo      BYTE "   Enter Card Number to insert (1001-1005): ", 0
+    szBadgeFrozen       BYTE "  [FROZEN]", 0
+    szBadgeInactive     BYTE "  [INACTIVE]", 0
+    szPromptCardNo      BYTE "   Enter Card Number to insert: ", 0
     szCardSwitched      BYTE "   [OK] Card inserted successfully.", 0
 
     ; Change PIN Dialog Strings
@@ -35,13 +38,14 @@
     szPromptCfmPin      BYTE "   Confirm New 4-Digit PIN   : ", 0
     szErrConfirmMis     BYTE "   [ERROR] New PIN confirmation did not match!", 0
     szOkPinChanged      BYTE "   [SUCCESS] Account PIN updated successfully!", 0
+    szReauthHdr         BYTE "   [SECURITY] Re-authentication required for sensitive operation.", 0
 
 .code
 
 ; -----------------------------------------------------------------------------
 ; Auth_ReadMaskedPin
-; Reads a 4-digit PIN from the user. In interactive console mode, masks each
-; digit as '*', supports Backspace (08h), Escape/Clear (1Bh), and optional
+; Reads a 4-digit PIN (1000..9999) from the user. In interactive console mode,
+; masks each digit as '*', supports Backspace (08h), Escape (1Bh), and optional
 ; TAB (09h) to switch cards when EBX = 1.
 ;
 ; Receives: EBX = 1 to allow TAB card-switch shortcut, 0 otherwise
@@ -56,16 +60,16 @@ Auth_ReadMaskedPin PROC
     push esi
     push edi
 
-    ; Use line-based parser when stdin is redirected (automated testing)
     cmp gIsInteractiveConsole, 1
     jne PipedPinRead
 
-    xor ecx, ecx                                ; ECX = entered digit count (0..4)
-    xor edi, edi                                ; EDI = numeric accumulator
+    xor ecx, ecx
+    xor edi, edi
 
 KeyReadLoop:
-    call Val_ReadKeyNoFlush                     ; Returns non-zero ASCII char in AL
-    cmp al, 0E0h                                ; Extended arrow/nav prefix?
+    call Val_ReadKeyNoFlush                     ; AL = ASCII char, CF=1 if timeout
+    jc PinFormatFail
+    cmp al, 0E0h
     je KeyReadLoop
 
     ; Check TAB (09h) for switching card when 0 digits typed
@@ -77,28 +81,31 @@ KeyReadLoop:
     jne KeyReadLoop
     call Crlf
     xor eax, eax
-    mov edx, 1                                  ; EDX = 1 signals TAB card switch
+    mov edx, 1
     clc
     jmp MaskedDone
 
 CheckEnterKey:
-    cmp al, 0Dh                                 ; ENTER key?
+    cmp al, 0Dh
     jne CheckBackspace
     call Crlf
-    cmp ecx, 4                                  ; Require exactly 4 digits
+    cmp ecx, 4
     jne PinFormatFail
+    cmp edi, MIN_PIN_VALUE                      ; Enforce 1000..9999 range
+    jb PinFormatFail
+    cmp edi, MAX_PIN_VALUE
+    ja PinFormatFail
     mov eax, edi
     xor edx, edx
     clc
     jmp MaskedDone
 
 CheckBackspace:
-    cmp al, 08h                                 ; BACKSPACE key?
+    cmp al, 08h
     jne CheckEscapeKey
     cmp ecx, 0
     je KeyReadLoop
 
-    ; Remove last digit: EDI = EDI / 10
     dec ecx
     mov eax, edi
     xor edx, edx
@@ -106,7 +113,6 @@ CheckBackspace:
     div esi
     mov edi, eax
 
-    ; Erase '*' from console
     mov al, 08h
     call WriteChar
     mov al, ' '
@@ -116,7 +122,7 @@ CheckBackspace:
     jmp KeyReadLoop
 
 CheckEscapeKey:
-    cmp al, 1Bh                                 ; ESCAPE = Clear all typed digits
+    cmp al, 1Bh
     jne CheckDigitKey
 ClearLoop:
     cmp ecx, 0
@@ -132,14 +138,52 @@ ClearLoop:
     jmp ClearLoop
 
 CheckDigitKey:
+    ; Allow portal shortcuts when EBX=1 and 0 digits typed
+    cmp ebx, 1
+    jne NotShortcutKey
+    cmp ecx, 0
+    jne NotShortcutKey
+    cmp al, 'c'
+    je ShortcutCardless
+    cmp al, 'C'
+    je ShortcutCardless
+    cmp al, 'a'
+    je ShortcutAdmin
+    cmp al, 'A'
+    je ShortcutAdmin
+    cmp al, 'l'
+    je ShortcutLang
+    cmp al, 'L'
+    je ShortcutLang
+    jmp NotShortcutKey
+
+ShortcutCardless:
+    call Crlf
+    xor eax, eax
+    mov edx, 2
+    clc
+    jmp MaskedDone
+ShortcutAdmin:
+    call Crlf
+    xor eax, eax
+    mov edx, 3
+    clc
+    jmp MaskedDone
+ShortcutLang:
+    call Crlf
+    xor eax, eax
+    mov edx, 4
+    clc
+    jmp MaskedDone
+
+NotShortcutKey:
     cmp al, '0'
-    jb KeyReadLoop                              ; Ignore non-numeric keys on keypad
+    jb KeyReadLoop
     cmp al, '9'
     ja KeyReadLoop
-    cmp ecx, 4                                  ; Max 4 digits allowed
+    cmp ecx, 4
     jae KeyReadLoop
 
-    ; Accumulate digit: EDI = (EDI * 10) + (AL - '0')
     movzx esi, al
     sub esi, '0'
     mov eax, edi
@@ -149,7 +193,6 @@ CheckDigitKey:
     mov edi, eax
     inc ecx
 
-    ; Echo masked '*' in yellow
     push eax
     mov eax, THEME_TITLE
     call SetTextColor
@@ -161,9 +204,11 @@ CheckDigitKey:
     jmp KeyReadLoop
 
 PipedPinRead:
-    call Val_ReadSafeUint                       ; EAX = parsed uint, CF = 1 if invalid
+    call Val_ReadSafeUint
     jc PinFormatFail
-    cmp eax, 9999                               ; Reject > 4 digits
+    cmp eax, MIN_PIN_VALUE                      ; Fix Bug #1: Enforce 1000..9999
+    jb PinFormatFail
+    cmp eax, MAX_PIN_VALUE
     ja PinFormatFail
     push eax
     mov edx, OFFSET szMaskedEcho
@@ -189,8 +234,8 @@ Auth_ReadMaskedPin ENDP
 
 ; -----------------------------------------------------------------------------
 ; Auth_SelectCardDialog
-; Displays all 5 accounts in the ACCOUNT table and lets the user insert a
-; different card by entering its 4-digit card number (1001..1005).
+; Displays all accounts in gAccounts with status badges and lets the user
+; switch the active card.
 ; -----------------------------------------------------------------------------
 Auth_SelectCardDialog PROC
     pushad
@@ -210,12 +255,11 @@ Auth_SelectCardDialog PROC
     call Crlf
     call Crlf
 
-    ; Iterate through all 5 accounts in gAccounts
     xor ecx, ecx
     mov esi, OFFSET gAccounts
 
 ListCardsLoop:
-    cmp ecx, ACCOUNT_COUNT
+    cmp ecx, gAccountCount
     jae AskCardPrompt
 
     mov eax, THEME_HIGHLIGHT
@@ -230,11 +274,32 @@ ListCardsLoop:
     lea edx, (ACCOUNT PTR [esi]).holderName
     call WriteString
 
+    test (ACCOUNT PTR [esi]).statusFlags, ACCT_FLAG_ACTIVE
+    jz ShowInactiveTag
+    test (ACCOUNT PTR [esi]).statusFlags, ACCT_FLAG_FROZEN
+    jnz ShowFrozenTag
+    test (ACCOUNT PTR [esi]).statusFlags, ACCT_FLAG_LOCKED
+    jnz ShowLockedTag
     cmp (ACCOUNT PTR [esi]).isLocked, 1
     je ShowLockedTag
+
     mov eax, THEME_SUCCESS
     call SetTextColor
     mov edx, OFFSET szBadgeActive
+    call WriteString
+    jmp NextCardRow
+
+ShowInactiveTag:
+    mov eax, THEME_MUTED
+    call SetTextColor
+    mov edx, OFFSET szBadgeInactive
+    call WriteString
+    jmp NextCardRow
+
+ShowFrozenTag:
+    mov eax, THEME_WARNING
+    call SetTextColor
+    mov edx, OFFSET szBadgeFrozen
     call WriteString
     jmp NextCardRow
 
@@ -262,7 +327,7 @@ AskCardPrompt:
     call Val_ReadSafeUint
     jc InvalidCardEntry
 
-    call Acct_FindByCardNumber                  ; EAX = matched index if CF=0
+    call Acct_FindByCardNumber
     jc InvalidCardEntry
 
     mov gActiveAccountIdx, eax
@@ -275,7 +340,7 @@ AskCardPrompt:
     mov eax, THEME_NORMAL
     call SetTextColor
     popad
-    clc                                         ; CF = 0 -> card switched
+    clc
     ret
 
 InvalidCardEntry:
@@ -285,17 +350,52 @@ InvalidCardEntry:
     mov eax, THEME_NORMAL
     call SetTextColor
     popad
-    stc                                         ; CF = 1 -> switch cancelled/invalid
+    stc
     ret
 Auth_SelectCardDialog ENDP
+
+; -----------------------------------------------------------------------------
+; Auth_VerifySensitiveOp
+; Prompts active user to re-enter their 4-digit PIN before sensitive actions.
+; Returns: EAX = STATUS_OK if verified, else STATUS_ERR_*
+; -----------------------------------------------------------------------------
+Auth_VerifySensitiveOp PROC
+    push ebx
+    push edx
+
+    call Crlf
+    mov eax, THEME_WARNING
+    call SetTextColor
+    mov edx, OFFSET szReauthHdr
+    call WriteString
+    call Crlf
+
+    mov eax, THEME_HIGHLIGHT
+    call SetTextColor
+    mov edx, OFFSET szEnterPinPrompt
+    call WriteString
+    xor ebx, ebx
+    call Auth_ReadMaskedPin
+    jc ReauthBadFmt
+
+    call Eng_VerifyPin
+    pop edx
+    pop ebx
+    ret
+
+ReauthBadFmt:
+    mov eax, STATUS_ERR_PIN_RANGE
+    pop edx
+    pop ebx
+    ret
+Auth_VerifySensitiveOp ENDP
 
 ; -----------------------------------------------------------------------------
 ; CheckPin (Proposal Section 9.3 Standard Procedure)
 ; Authenticates the user with a 4-digit PIN, allowing up to 3 attempts before
 ; locking the card. Supports pressing TAB to switch cards.
 ;
-; Receives: Nothing
-; Returns:  EAX = STATUS_OK (0) if authenticated, STATUS_ERR_LOCKED (8) if locked
+; Returns: EAX = STATUS_OK (0) if authenticated, STATUS_ERR_LOCKED / etc.
 ; Preserves: EBX, ECX, EDX, ESI
 ; -----------------------------------------------------------------------------
 CheckPin PROC
@@ -306,12 +406,14 @@ CheckPin PROC
 
 PinPromptCycle:
     call UI_ClearAndBanner
+    call UI_ShowStorageWarnings
     call Acct_GetActivePtr                      ; ESI = &activeAccount
 
     mov eax, THEME_TITLE
     call SetTextColor
     mov edx, OFFSET szAuthHeader
-    call WriteString
+    mov esi, OFFSET szUrAuthHeader
+    call UI_WriteL
     call Crlf
 
     mov eax, THEME_BORDER
@@ -321,15 +423,20 @@ PinPromptCycle:
     call Crlf
     call Crlf
 
-    ; Check immediately if selected card is already locked
-    cmp (ACCOUNT PTR [esi]).isLocked, 1
-    je LockedImmediately
+    call Acct_GetActivePtr
+    ; Check account usability (handles temp lock expiry automatically)
+    call Eng_CheckAccountUsable
+    cmp eax, STATUS_OK
+    jne AccountBlockedOnStart
 
-    ; Display currently inserted card (#1001 Muhammad Arham by default)
+    ; Display currently inserted card
     mov eax, THEME_HIGHLIGHT
     call SetTextColor
     mov edx, OFFSET szInsertedCard
-    call WriteString
+    push esi
+    mov esi, OFFSET szUrInsertedCard
+    call UI_WriteL
+    pop esi
     mov eax, (ACCOUNT PTR [esi]).cardNumber
     call WriteDec
     mov edx, OFFSET szInsertedHolder
@@ -356,7 +463,8 @@ SkipHints:
     mov eax, THEME_TITLE
     call SetTextColor
     mov edx, OFFSET szEnterPinPrompt
-    call WriteString
+    mov esi, OFFSET szUrEnterPinPrompt
+    call UI_WriteL
     mov eax, THEME_HIGHLIGHT
     call SetTextColor
 
@@ -365,57 +473,104 @@ SkipHints:
     call Auth_ReadMaskedPin
     jc BadPinFormat
 
-    ; Check if user pressed TAB to switch card
     cmp edx, 1
-    jne VerifyEnteredPin
+    jne CheckCardlessShortcut
     call Auth_SelectCardDialog
     jmp PinPromptCycle
 
+CheckCardlessShortcut:
+    cmp edx, 2
+    jne CheckAdminShortcut
+    call Cardless_UI_RedeemFlow
+    jmp PinPromptCycle
+
+CheckAdminShortcut:
+    cmp edx, 3
+    jne CheckLangShortcut
+    call Admin_LoginAndDashboard
+    jmp PinPromptCycle
+
+CheckLangShortcut:
+    cmp edx, 4
+    jne VerifyEnteredPin
+    call UI_ToggleLanguage
+    call UI_Pause
+    jmp PinPromptCycle
+
 BadPinFormat:
-    ; Count malformed PIN entry as a failed attempt or show format error?
-    ; Showing format error without crashing keeps numeric validation clean,
-    ; while still checking if stdin closed in piped mode.
     cmp gIsInteractiveConsole, 0
     je CountMalformedAsWrong
     mov eax, THEME_ERROR
     call SetTextColor
     mov edx, OFFSET szPinLenErr
-    call WriteString
+    mov esi, OFFSET szUrPinLenErr
+    call UI_WriteL
     call Crlf
     call UI_Pause
     jmp PinPromptCycle
 
 CountMalformedAsWrong:
-    mov eax, 0                                  ; 0 never matches a 4-digit PIN
+    xor eax, eax
 
 VerifyEnteredPin:
-    call Eng_VerifyPin                          ; EAX = status, EDX = attempts left
+    call Eng_VerifyPin
     cmp eax, STATUS_OK
     je PinVerifiedOk
 
-    cmp eax, STATUS_ERR_LOCKED
-    je LockedImmediately
+    cmp eax, STATUS_ERR_PIN_MISMATCH
+    jne AccountBlockedOnStart
 
-    ; Wrong PIN with attempts remaining
     call UI_ShowEngineError
     mov eax, THEME_WARNING
     call SetTextColor
     push edx
     mov edx, OFFSET szAttemptsLeft
-    call WriteString
-    pop eax                                     ; EAX = remaining attempts
+    mov esi, OFFSET szUrAttemptsLeft
+    call UI_WriteL
+    pop eax
     call WriteDec
     call Crlf
     call UI_Pause
     jmp PinPromptCycle
 
-LockedImmediately:
-    mov eax, STATUS_ERR_LOCKED
+AccountBlockedOnStart:
+    push eax
     call UI_ShowEngineError
-    mov eax, STATUS_ERR_LOCKED
+    cmp gIsInteractiveConsole, 1
+    jne BlkNonIntExit
+    mov eax, THEME_MUTED
+    call SetTextColor
+    mov edx, OFFSET szLockedHint
+    call WriteString
+    call Crlf
+    mov eax, THEME_NORMAL
+    call SetTextColor
+    call Val_ReadKeyNoFlush
+    jc BlkNonIntExit
+    cmp al, 09h
+    je BlkSwitchCard
+    cmp al, 'a'
+    je BlkOpenAdmin
+    cmp al, 'A'
+    je BlkOpenAdmin
+BlkNonIntExit:
+    pop eax
     jmp CheckPinDone
 
+BlkSwitchCard:
+    pop eax
+    call Auth_SelectCardDialog
+    jmp PinPromptCycle
+
+BlkOpenAdmin:
+    pop eax
+    call Admin_LoginAndDashboard
+    jmp PinPromptCycle
+
 PinVerifiedOk:
+    mov gSessionActive, 1
+    mov gSessionTimedOut, 0
+    call Val_TouchActivity
     call UI_AnimateProcessing
     mov eax, STATUS_OK
 
@@ -430,6 +585,7 @@ CheckPin ENDP
 ; -----------------------------------------------------------------------------
 ; Auth_ChangePinDialog
 ; Interactive screen to change the active account's 4-digit PIN.
+; Verifies current PIN first before prompting for new PIN + confirmation.
 ; -----------------------------------------------------------------------------
 Auth_ChangePinDialog PROC
     pushad
@@ -449,7 +605,7 @@ Auth_ChangePinDialog PROC
     call Crlf
     call Crlf
 
-    ; 1. Read Current PIN
+    ; 1. Read & verify Current PIN first (Fix Bug #10)
     mov eax, THEME_HIGHLIGHT
     call SetTextColor
     mov edx, OFFSET szPromptOldPin
@@ -457,7 +613,12 @@ Auth_ChangePinDialog PROC
     xor ebx, ebx
     call Auth_ReadMaskedPin
     jc ChgPinFmtErr
-    mov esi, eax                                ; ESI = old PIN
+    mov ebx, eax                                ; EBX = entered old PIN
+    push ebx
+    call Acct_GetActivePtr                      ; ESI = &activeAccount
+    cmp ebx, (ACCOUNT PTR [esi]).pin
+    pop esi                                     ; ESI = entered old PIN
+    jne ChgMismatchErr
 
     ; 2. Read New PIN
     mov edx, OFFSET szPromptNewPin
@@ -465,7 +626,7 @@ Auth_ChangePinDialog PROC
     xor ebx, ebx
     call Auth_ReadMaskedPin
     jc ChgPinFmtErr
-    mov edi, eax                                ; EDI = new PIN
+    mov edi, eax
 
     ; 3. Confirm New PIN
     mov edx, OFFSET szPromptCfmPin
@@ -477,7 +638,6 @@ Auth_ChangePinDialog PROC
     cmp eax, edi
     jne ChgConfirmErr
 
-    ; Call pure logic engine to verify & update PIN
     mov eax, esi
     mov ebx, edi
     call Eng_ChangePin
@@ -490,6 +650,12 @@ Auth_ChangePinDialog PROC
     mov edx, OFFSET szOkPinChanged
     call WriteString
     call Crlf
+    call UI_Pause
+    jmp ChgDone
+
+ChgMismatchErr:
+    mov eax, STATUS_ERR_PIN_MISMATCH
+    call UI_ShowEngineError
     call UI_Pause
     jmp ChgDone
 
