@@ -20,14 +20,15 @@
     szPinLenErr         BYTE "   [ERROR] PIN must be a 4-digit number (1000-9999).", 0
     szMaskedEcho        BYTE "****", 0
 
-    ; Card Switcher Dialog Strings
-    szCardListHdr       BYTE " |                   REGISTERED BANKING ACCOUNTS                      |", 0
+    ; Card Switcher & Startup Welcome Card List Strings
+    szCardListHdr       BYTE " |            AVAILABLE BANKING CARDS (INSERT YOUR CARD)              |", 0
     szCardRowPrefix     BYTE "     Card #", 0
     szCardDash          BYTE "  -  ", 0
     szBadgeActive       BYTE "  [ACTIVE]", 0
     szBadgeLocked       BYTE "  [LOCKED]", 0
     szBadgeFrozen       BYTE "  [FROZEN]", 0
     szBadgeInactive     BYTE "  [INACTIVE]", 0
+    szStartupHint       BYTE "   [Options] Enter Card# | A: Admin Portal | C: Cardless OTP | L: Lang | 0: Exit", 0
     szPromptCardNo      BYTE "   Enter Card Number to insert: ", 0
     szCardSwitched      BYTE "   [OK] Card inserted successfully.", 0
 
@@ -233,19 +234,20 @@ MaskedDone:
 Auth_ReadMaskedPin ENDP
 
 ; -----------------------------------------------------------------------------
-; Auth_SelectCardDialog
-; Displays all accounts in gAccounts with status badges and lets the user
-; switch the active card.
+; Auth_RenderCardListHelper (Internal)
+; Clears screen, prints banner/warnings, and lists all registered cards.
 ; -----------------------------------------------------------------------------
-Auth_SelectCardDialog PROC
+Auth_RenderCardListHelper PROC
     pushad
 
     call UI_ClearAndBanner
+    call UI_ShowStorageWarnings
 
     mov eax, THEME_TITLE
     call SetTextColor
     mov edx, OFFSET szCardListHdr
-    call WriteString
+    mov esi, OFFSET szUrCardListHdr
+    call UI_WriteL
     call Crlf
 
     mov eax, THEME_BORDER
@@ -260,7 +262,7 @@ Auth_SelectCardDialog PROC
 
 ListCardsLoop:
     cmp ecx, gAccountCount
-    jae AskCardPrompt
+    jae ListCardsDone
 
     mov eax, THEME_HIGHLIGHT
     call SetTextColor
@@ -315,12 +317,158 @@ NextCardRow:
     inc ecx
     jmp ListCardsLoop
 
-AskCardPrompt:
+ListCardsDone:
+    popad
+    ret
+Auth_RenderCardListHelper ENDP
+
+; -----------------------------------------------------------------------------
+; Auth_StartupCardSelect
+; Displays all available cards on startup (no account auto-opened!) and lets
+; the user insert a card by number, or open Admin [A], Cardless [C], Lang [L],
+; or Exit [0].
+; Returns: CF = 0 (gActiveAccountIdx set) to proceed to CheckPin;
+;          CF = 1 to exit program cleanly.
+; -----------------------------------------------------------------------------
+Auth_StartupCardSelect PROC
+    pushad
+
+StartupSelectLoop:
+    call Auth_RenderCardListHelper
+
+    call Crlf
+    mov eax, THEME_MUTED
+    call SetTextColor
+    mov edx, OFFSET szStartupHint
+    mov esi, OFFSET szUrStartupHint
+    call UI_WriteL
+    call Crlf
+    call Crlf
+
+    mov eax, THEME_TITLE
+    call SetTextColor
+    mov edx, OFFSET szPromptCardNo
+    mov esi, OFFSET szUrPromptCardNo
+    call UI_WriteL
+    mov eax, THEME_HIGHLIGHT
+    call SetTextColor
+
+    mov BYTE PTR [valInputBuf], 0
+    mov edx, OFFSET valInputBuf
+    mov ecx, (SIZEOF valInputBuf - 1)
+    call Val_ReadLineWithTimeout
+    jc StartupBadInput
+
+    ; Handle EOF in piped mode
+    cmp eax, 0
+    jne StartupCheckCmd
+    cmp gIsInteractiveConsole, 0
+    je StartupExitApp
+    jmp StartupBadInput
+
+StartupCheckCmd:
+    ; Skip leading whitespace
+    mov esi, OFFSET valInputBuf
+StartupSkipWs:
+    mov al, BYTE PTR [esi]
+    cmp al, ' '
+    je StartupNextWs
+    cmp al, 09h
+    je StartupNextWs
+    jmp StartupInspectCmd
+StartupNextWs:
+    inc esi
+    jmp StartupSkipWs
+
+StartupInspectCmd:
+    mov al, BYTE PTR [esi]
+    cmp al, 0
+    je StartupBadInput
+
+    ; Check single-letter portal shortcuts (when followed by 0 or space)
+    mov ah, BYTE PTR [esi + 1]
+    cmp ah, 0
+    je ChkShortcutChar
+    cmp ah, ' '
+    je ChkShortcutChar
+    jmp ParseStartupCardNo
+
+ChkShortcutChar:
+    cmp al, 'a'
+    je GoStartupAdmin
+    cmp al, 'A'
+    je GoStartupAdmin
+    cmp al, 'c'
+    je GoStartupCardless
+    cmp al, 'C'
+    je GoStartupCardless
+    cmp al, 'l'
+    je GoStartupLang
+    cmp al, 'L'
+    je GoStartupLang
+    cmp al, '0'
+    je StartupExitApp
+    jmp ParseStartupCardNo
+
+GoStartupAdmin:
+    call Admin_LoginAndDashboard
+    jmp StartupSelectLoop
+
+GoStartupCardless:
+    call Cardless_UI_RedeemFlow
+    jmp StartupSelectLoop
+
+GoStartupLang:
+    call UI_ToggleLanguage
+    call UI_Pause
+    jmp StartupSelectLoop
+
+ParseStartupCardNo:
+    call Val_ParseUintFromBuf
+    jc StartupBadInput
+    cmp eax, 0
+    je StartupExitApp
+
+    call Acct_FindByCardNumber
+    jc StartupBadInput
+
+    mov gActiveAccountIdx, eax
+    mov eax, THEME_NORMAL
+    call SetTextColor
+    popad
+    clc
+    ret
+
+StartupBadInput:
+    mov eax, STATUS_ERR_ACCT_NOT_FND
+    call UI_ShowEngineError
+    call UI_Pause
+    jmp StartupSelectLoop
+
+StartupExitApp:
+    mov eax, THEME_NORMAL
+    call SetTextColor
+    popad
+    stc
+    ret
+Auth_StartupCardSelect ENDP
+
+; -----------------------------------------------------------------------------
+; Auth_SelectCardDialog
+; Displays all accounts in gAccounts with status badges and lets the user
+; switch the active card.
+; -----------------------------------------------------------------------------
+Auth_SelectCardDialog PROC
+    pushad
+
+    call Auth_RenderCardListHelper
+
     call Crlf
     mov eax, THEME_TITLE
     call SetTextColor
     mov edx, OFFSET szPromptCardNo
-    call WriteString
+    mov esi, OFFSET szUrPromptCardNo
+    call UI_WriteL
     mov eax, THEME_HIGHLIGHT
     call SetTextColor
 

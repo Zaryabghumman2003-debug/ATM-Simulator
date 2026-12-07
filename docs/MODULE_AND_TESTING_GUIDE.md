@@ -100,16 +100,16 @@
 
 The automated PowerShell suite spawns `build\atm.exe` inside a real `conhost.exe` console, attaches via Win32 `AttachConsole` / `WriteConsoleInput` / `ReadConsoleOutputCharacterA`, drives interactive keystrokes (`\r`, `\b`, `\t`, `a`, `y`, `n`), and asserts screen output, exit codes, and exported/persisted files across 7 suites (**Suites A–G**).
 
-### Verified Test Execution Results (`64 PASSED, 0 FAILED`)
+### Verified Test Execution Results (`69 PASSED, 0 FAILED`)
 
 | Suite | Scope | Assertions |
 | :--- | :--- | :---: |
-| **Suite A** | Proposal TC1–TC2, TC4–TC11, Masked PIN Backspace, Tx Cancel, Exact-Balance Withdraw, Mini-Statement | 19 PASS |
+| **Suite A** | Startup Card List, Proposal TC1–TC2, TC4–TC11, Masked PIN Backspace, Tx Cancel, Exact-Balance Withdraw, Mini-Statement | 20 PASS |
 | **Suite B** | Proposal TC3 (3-Strike Card Lock & Clean Termination) | 4 PASS |
 | **Suite C** | Fast Cash, Atomic Fund Transfer, Thermal Receipt, Disk Save, Card Switch | 6 PASS |
-| **Suite D** | Restart Persistence (`accounts.dat`) & Persistent Card Lock | 5 PASS |
+| **Suite D** | Restart Persistence (`accounts.dat`), `[LOCKED]` Badge on Card List & Persistent Card Lock | 6 PASS |
 | **Suite E** | Admin Auth, Admin Unlock, Create Account (`#1006`), Search by Name, Freeze Account, Frozen Transfer Block, Fee (`50 PKR`), Min Balance (`500 PKR`), PIN Change + Reuse Prevention, ATM Replenishment, Analytics, Secret-Free System Report Export | 14 PASS |
 | **Suite F** | Cardless OTP Generate/Redeem/Reuse Block, QR Payload/Matrix/Pay, TXT & CSV Statement Export, Suspicious Large Deposit Warning, English <-> Roman Urdu Toggle | 10 PASS |
-| **Suite G** | Session Inactivity Timeout, 2-Second Temp Lock + Auto-Expiry, Corrupt `accounts.dat` Backup Recovery (`.bak`), Legacy 240-byte v1 Migration | 6 PASS |
-| **Total** | **All 7 Suites** | **64 PASS, 0 FAIL** |
+| **Suite G** | Session Inactivity Timeout, 2-Second Temp Lock + Auto-Expiry, Corrupt `accounts.dat` Backup Recovery (`.bak`), Legacy 240-byte v1 Migration, Fresh PIN Change Persistence | 9 PASS |
+| **Total** | **All 7 Suites** | **69 PASS, 0 FAIL** |
 

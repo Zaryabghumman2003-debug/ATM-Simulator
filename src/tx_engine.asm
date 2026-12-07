@@ -783,17 +783,18 @@ Eng_ChangePin PROC
     mov (ACCOUNT PTR [esi]).pinHistory[0], ebx
     mov (ACCOUNT PTR [esi]).pin, ebx
 
-    cmp gAutoSaveEnabled, 1
-    jne CpAudit
-    call Hist_SaveAccountsToFile
-
-CpAudit:
+    ; Log PIN change audit BEFORE saving so audit_logs.dat captures it too
     mov eax, (ACCOUNT PTR [esi]).cardNumber
     mov ebx, OP_PIN_CHANGE
     mov ecx, STATUS_OK
     xor edx, edx
     xor esi, esi
     call Sec_LogAuditEvent
+
+    ; Always persist PIN change to disk so new PIN works across restarts
+    mov gAutoSaveEnabled, 1
+    mov gSysConfig.autoSaveEnabled, 1
+    call Hist_SaveAccountsToFile
 
 CpSuccess:
     mov eax, STATUS_OK

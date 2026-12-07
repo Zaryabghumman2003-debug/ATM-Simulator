@@ -263,16 +263,13 @@ LineExit:
 Val_ReadLineWithTimeout ENDP
 
 ; -----------------------------------------------------------------------------
-; Val_ReadSafeUint
-; Reads a line from standard input and converts it into an unsigned 32-bit
-; integer with strict character and overflow checking.
-;
-; Receives: Nothing
-; Returns:  If valid:   Carry Flag = 0 (NC), EAX = Parsed 32-bit unsigned value
-;           If invalid: Carry Flag = 1 (CY), EAX = 0
+; Val_ParseUintFromBuf
+; Parses ASCII decimal uint from buffer at ESI with strict overflow checking.
+; Receives: ESI = Pointer to null-terminated ASCII buffer
+; Returns:  CF = 0, EAX = parsed uint if valid; CF = 1, EAX = 0 if invalid
 ; Preserves: EBX, ECX, EDX, ESI, EDI
 ; -----------------------------------------------------------------------------
-Val_ReadSafeUint PROC
+Val_ParseUintFromBuf PROC
     push ebx
     push ecx
     push edx
@@ -280,16 +277,6 @@ Val_ReadSafeUint PROC
     push edi
 
     mov gInputWasCancel, 0
-    mov BYTE PTR [valInputBuf], 0
-
-    mov edx, OFFSET valInputBuf
-    mov ecx, (SIZEOF valInputBuf - 1)
-    call Val_ReadLineWithTimeout                ; EAX = character count read
-    jc ParseInvalid                             ; Timeout -> abort cleanly
-    cmp eax, 0
-    je ParseInvalid                             ; Empty input or EOF
-
-    mov esi, OFFSET valInputBuf
 
     ; 1. Skip leading whitespace (' ' or TAB)
 SkipLeadWs:
@@ -390,6 +377,46 @@ ParseExit:
     pop edx
     pop ecx
     pop ebx
+    ret
+Val_ParseUintFromBuf ENDP
+
+; -----------------------------------------------------------------------------
+; Val_ReadSafeUint
+; Reads a line from standard input and converts it into an unsigned 32-bit
+; integer with strict character and overflow checking.
+;
+; Receives: Nothing
+; Returns:  If valid:   Carry Flag = 0 (NC), EAX = Parsed 32-bit unsigned value
+;           If invalid: Carry Flag = 1 (CY), EAX = 0
+; Preserves: EBX, ECX, EDX, ESI, EDI
+; -----------------------------------------------------------------------------
+Val_ReadSafeUint PROC
+    push ecx
+    push edx
+    push esi
+
+    mov gInputWasCancel, 0
+    mov BYTE PTR [valInputBuf], 0
+
+    mov edx, OFFSET valInputBuf
+    mov ecx, (SIZEOF valInputBuf - 1)
+    call Val_ReadLineWithTimeout
+    jc ReadSafeErr
+    cmp eax, 0
+    je ReadSafeErr
+
+    mov esi, OFFSET valInputBuf
+    call Val_ParseUintFromBuf
+    jmp ReadSafeDone
+
+ReadSafeErr:
+    xor eax, eax
+    stc
+
+ReadSafeDone:
+    pop esi
+    pop edx
+    pop ecx
     ret
 Val_ReadSafeUint ENDP
 

@@ -29,6 +29,7 @@ DeleteFileA PROTO, lpFileName:PTR BYTE
 CopyFileA PROTO, lpExistingFileName:PTR BYTE, lpNewFileName:PTR BYTE, bFailIfExists:DWORD
 MoveFileExA PROTO, lpExistingFileName:PTR BYTE, lpNewFileName:PTR BYTE, dwFlags:DWORD
 GetFileAttributesA PROTO, lpFileName:PTR BYTE
+CreateDirectoryA PROTO, lpPathName:PTR BYTE, lpSecurityAttributes:DWORD
 
 ; Include modular source units (each maintains isolated .data and .code blocks)
 INCLUDE validator.asm
@@ -1175,7 +1176,11 @@ main PROC
     call Hist_LoadAccountsFromFile              ; Optional: loads data\accounts.dat if saved
 
 LoginEntry:
-    ; 2. Authenticate User via 4-Digit PIN (Max 3 Attempts)
+    ; 2. Show Inserted / Registered Card List (No account auto-selected!)
+    call Auth_StartupCardSelect
+    jc EndProgramNoPause
+
+    ; 3. Authenticate Selected Card via 4-Digit PIN (Max 3 Attempts)
     call CheckPin
     cmp eax, STATUS_OK
     jne EndProgramNoPause

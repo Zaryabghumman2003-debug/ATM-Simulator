@@ -17,8 +17,7 @@
 | **`1004`** | **Laiba Ayaz** | `24F-CS-132` | `2468` | `PKR 15,000` |
 | **`1005`** | **Filza Talat** | `24F-CS-133` | `1357` | `PKR 9,500` |
 
-- **Educational Administrator Portal:** Press **`A`** at the Welcome/PIN Terminal (or select `0 -> 5` in the Main Menu). Default educational demo credentials: ID **`9999`**, Passcode **`24680`** (stored hashed in `sys_config.dat` and changeable inside Admin Policy Settings `12 -> 9`).
-- **Dual Language:** Press **`L`** at the Welcome/PIN Terminal or `8 -> 5` in Settings to toggle between **English** and **Roman Urdu**.
+- **Startup Card Selector:** Launches on the **Available Banking Cards** list (`1001`–`1005` + newly added accounts) with no account pre-opened; select a card number first, or use **`A`** (Admin Portal, educational ID `9999` / Passcode `24680`), **`C`** (Cardless OTP Redeem), **`L`** (English / Roman Urdu), or **`0`** (Exit).
 
 ---
 
@@ -48,7 +47,7 @@ build.bat run
 ```
 > `build.bat` auto-detects **Microsoft MASM (`ml.exe` + `link.exe`)** via `PATH` or `vswhere.exe`, and falls back to the bundled MASM-compatible **`UASM` + `JWlink`** toolchain in `tools\` when Visual Studio is absent.
 
-### Option 3: Run Automated Verification Suite (64 Assertions Across Suites A–G)
+### Option 3: Run Automated Verification Suite (69 Assertions Across Suites A–G)
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
 ```
@@ -87,5 +86,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
 │   ├── admin.asm                # Admin authentication & 20-feature dashboard
 │   └── ui_console.asm           # Console TUI, thermal receipts & Mini-Statement
 └── tests\
-    └── run_tests.ps1            # Portable Win32 console test suite (64 checks)
+    └── run_tests.ps1            # Portable Win32 console test suite (69 checks)
 ```

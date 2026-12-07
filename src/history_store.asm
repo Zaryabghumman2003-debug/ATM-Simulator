@@ -67,6 +67,7 @@
     szConfigFile        BYTE    "data\sys_config.dat", 0
     szConfigBak         BYTE    "data\sys_config.bak", 0
     szTempWriteFile     BYTE    "data\_atm_write.tmp", 0
+    szDataDir           BYTE    "data", 0
 
     ; Staging buffer for atomic/verified I/O (16B header + max 9600B payload)
     gFileStageBuf       BYTE    10240 DUP(0)
@@ -483,7 +484,7 @@ Sys_InitDefaultConfig PROC
     mov esi, OFFSET gAdminDefaultPass
     call Hist_ComputeStringHash
     mov gSysConfig.adminPasscodeHash, eax
-    mov gSysConfig.autoSaveEnabled, 0
+    mov gSysConfig.autoSaveEnabled, 1
 
     pop esi
     pop eax
@@ -607,7 +608,7 @@ Acct_ResetDefaults PROC
 
     mov gActiveAccountIdx, 0
     mov gPersistenceLoaded, 0
-    mov gAutoSaveEnabled, 0
+    mov gAutoSaveEnabled, 1
     mov gStorageFlags, 0
 
     popad
@@ -632,6 +633,9 @@ Hist_WriteVersionedFile PROC
     mov gWrPayloadPtr, esi
     mov gWrTargetPath, edx
     mov gWrBakPath, edi
+
+    ; Ensure data\ directory exists
+    INVOKE CreateDirectoryA, ADDR szDataDir, 0
 
     ; 1. Backup existing primary file if it exists (unless recovering from .bak)
     cmp gSkipBackupCopy, 1

@@ -331,7 +331,7 @@ SYS_CONFIG STRUCT
     languageMode        DWORD   LANG_ENGLISH
     adminId             DWORD   9999
     adminPasscodeHash   DWORD   0               ; Computed at init (educational default)
-    autoSaveEnabled     DWORD   0               ; 0=Session, 1=DiskSync
+    autoSaveEnabled     DWORD   1               ; 0=Session, 1=DiskSync (default ON)
 SYS_CONFIG ENDS
 
 ENDIF

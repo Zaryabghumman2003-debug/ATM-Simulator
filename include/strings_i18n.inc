@@ -27,6 +27,9 @@ STRINGS_I18N_INC_GUARD EQU 1
     szUrPromptChoice        BYTE "   Apna intikhab darj karein: ", 0
 
     ; Roman Urdu Auth Strings
+    szUrCardListHdr         BYTE " |               MAUJOODA ATM CARDS (CARD MUNTAKHIB KAREIN)          |", 0
+    szUrPromptCardNo        BYTE "   Insert karne ke liye Card Number darj karein: ", 0
+    szUrStartupHint         BYTE "   [Options] Card# darj karein | A: Admin | C: Cardless | L: Zubaan | 0: Exit", 0
     szUrAuthHeader          BYTE " |                  CARD TASDEEQI TERMINAL (PIN PAD)                  |", 0
     szUrInsertedCard        BYTE "   Maujooda Card : #", 0
     szUrEnterPinPrompt      BYTE "   4-Hindsi PIN Darj Karein: ", 0

@@ -281,6 +281,7 @@ try {
     # =========================================================================
     Log-TestLine "`n>>> Suite A: Core Proposal Test Cases + Validation + Mini-Statement <<<"
     $stepsA = @(
+        @{ Label = "SelectCard1001";     Keys = "1001`r";  WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "TC2a_WrongPin";      Keys = "1111`r";  WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "Ack1";               Keys = "`r";      WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "MaskedPinBackspace"; Keys = "1239`b4"; WaitMs = 200; WaitFor = "Enter 4-Digit PIN: \*\*\*\*" },
@@ -322,6 +323,7 @@ try {
     $resA = Run-AtmSession -Steps $stepsA
     if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_a.log"), $resA.LogText) }
 
+    Assert-StepContains $resA.Screens "INITIAL"            "AVAILABLE BANKING CARDS"               "Startup shows Card List with no account auto-opened"
     Assert-StepContains $resA.Screens "TC2a_WrongPin"      "Remaining attempts before card lock: 2" "TC2a: Wrong PIN decrements attempts to 2"
     Assert-StepContains $resA.Screens "MaskedPinBackspace" "Enter 4-Digit PIN: \*\*\*\*"            "Masked PIN pad supports Backspace & **** echo"
     Assert-StepContains $resA.Screens "TC1_TC2b_Login"     "SELECT A TRANSACTION"                   "TC1/TC2b: Valid PIN 1234 opens main menu"
@@ -347,7 +349,9 @@ try {
     # SUITE B: Proposal Section 13 (TC3 - Three Wrong PINs Lock Card)
     # =========================================================================
     Log-TestLine "`n>>> Suite B: Three-Strike Card Lock (TC3) <<<"
+    Get-ChildItem (Join-Path $ProjectRoot "data") -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $stepsB = @(
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "Strike1"; Keys = "1111`r"; WaitMs = 250 },
         @{ Label = "Ack1";    Keys = "`r";     WaitMs = 200 },
         @{ Label = "Strike2"; Keys = "2222`r"; WaitMs = 250 },
@@ -368,7 +372,9 @@ try {
     # SUITE C: Advanced Features (Fast Cash, Fund Transfer, Disk Sync, Card Switch)
     # =========================================================================
     Log-TestLine "`n>>> Suite C: Fast Cash, Fund Transfer, Disk Save & Card Switch <<<"
+    Get-ChildItem (Join-Path $ProjectRoot "data") -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $stepsC = @(
+        @{ Label = "SelectCard1001"; Keys = "1001`r";  WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "LoginArham";     Keys = "1234`r";  WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenFastCash";   Keys = "5`r";     WaitMs = 250; WaitFor = "Select Fast Cash option" },
         @{ Label = "CfmFastCash";    Keys = "1`r";     WaitMs = 200; WaitFor = "Confirm transaction" },
@@ -407,6 +413,7 @@ try {
     # =========================================================================
     Log-TestLine "`n>>> Suite D: Persistence Across Restarts & Permanent Card Lock <<<"
     $stepsD1 = @(
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "ReloadLogin";   Keys = "1234`r"; WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "ReloadBalance"; Keys = "1`r";    WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "AckBal";        Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
@@ -421,6 +428,7 @@ try {
 
     # Now lock #1001 while DiskSync is active
     $stepsD2 = @(
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN:" },
         @{ Label = "LockStrike1"; Keys = "9999`r"; WaitMs = 250 },
         @{ Label = "Ack1";        Keys = "`r";     WaitMs = 200 },
         @{ Label = "LockStrike2"; Keys = "8888`r"; WaitMs = 250 },
@@ -431,14 +439,16 @@ try {
     $resD2 = Run-AtmSession -Steps $stepsD2
     Assert-StepContains $resD2.Screens "LockStrike3" "Card locked!" "Persisted account locks after 3 wrong PINs"
 
-    # Restart again: #1001 must remain locked immediately without accepting 1234
+    # Restart again: #1001 shows [LOCKED] on Card List and rejects immediately when selected
     $stepsD3 = @(
+        @{ Label = "SelectLocked1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Card locked!" },
         @{ Label = "AckImmediateLock"; Keys = "`r"; WaitMs = 350 }
     )
     $resD3 = Run-AtmSession -Steps $stepsD3
     if ($KeepLogs) { [System.IO.File]::WriteAllText((Join-Path $BuildDir "test_suite_d3.log"), $resD3.LogText) }
 
-    Assert-StepContains $resD3.Screens "INITIAL" "Card locked!" "Card #1001 stays locked across program restarts"
+    Assert-StepContains $resD3.Screens "INITIAL"          "Card #1001\s+-\s+Muhammad Arham\s+\[LOCKED\]" "Card #1001 displays [LOCKED] on startup Card List"
+    Assert-StepContains $resD3.Screens "SelectLocked1001" "Card locked!" "Card #1001 stays locked across program restarts"
     if ($resD3.Exited) { $script:Passed++; Log-TestLine "  [PASS] Locked card session terminates cleanly on restart" }
     else { $script:Failed++; Log-TestLine "  [FAIL] Locked card session did not exit on restart" }
 
@@ -447,7 +457,7 @@ try {
     # =========================================================================
     Log-TestLine "`n>>> Suite E: Admin Account CRUD, Security Policies, Inventory & Analytics <<<"
     $stepsE = @(
-        @{ Label = "OpenAdmin";       Keys = "a";          WaitMs = 250; WaitFor = "Enter Administrator ID" },
+        @{ Label = "OpenAdmin";       Keys = "a`r";        WaitMs = 250; WaitFor = "Enter Administrator ID" },
         @{ Label = "AdminId";         Keys = "9999`r";     WaitMs = 200; WaitFor = "Enter Administrator Passcode" },
         @{ Label = "AdminAuth";       Keys = "24680`r";    WaitMs = 300; WaitFor = "Press any key" },
         @{ Label = "AckAuth";         Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
@@ -495,8 +505,9 @@ try {
         @{ Label = "AckAnalytics";    Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
         @{ Label = "ExportSys";       Keys = "11`r";       WaitMs = 350; WaitFor = "Press any key" },
         @{ Label = "AckExportSys";    Keys = "`r";         WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
-        @{ Label = "ExitAdmin";       Keys = "0`r";        WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
-        # Login unlocked #1001 & test frozen recipient, fee, min balance, PIN reuse
+        @{ Label = "ExitAdmin";       Keys = "0`r";        WaitMs = 250; WaitFor = "Enter Card Number" },
+        # Select unlocked #1001 from Card List & login
+        @{ Label = "Pick1001";        Keys = "1001`r";     WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
         @{ Label = "Login1001";       Keys = "1234`r";     WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "OpenTfFrz";       Keys = "6`r";        WaitMs = 250; WaitFor = "Enter Recipient Card Number" },
         @{ Label = "TfCard1006";      Keys = "1006`r";     WaitMs = 200; WaitFor = "Enter Transfer Amount" },
@@ -558,6 +569,7 @@ try {
     # =========================================================================
     Log-TestLine "`n>>> Suite F: Cardless OTP, QR Pay, TXT/CSV Export, Roman Urdu & Suspicious Alerts <<<"
     $stepsF = @(
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
         @{ Label = "Login4567";      Keys = "4567`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
         # Cardless OTP Generate 500
         @{ Label = "OpenHub1";       Keys = "0`r";    WaitMs = 250; WaitFor = "DIGITAL BANKING" },
@@ -656,7 +668,7 @@ try {
 
     # G1: Configure 2s lock duration & 2s session timeout, do 2 saves so .bak exists, then test timeout
     $stepsG1 = @(
-        @{ Label = "OpenAdmin";   Keys = "a";     WaitMs = 250; WaitFor = "Enter Administrator ID" },
+        @{ Label = "OpenAdmin";   Keys = "a`r";   WaitMs = 250; WaitFor = "Enter Administrator ID" },
         @{ Label = "AdminId";     Keys = "9999`r"; WaitMs = 200; WaitFor = "Enter Administrator Passcode" },
         @{ Label = "AdminAuth";   Keys = "24680`r"; WaitMs = 300; WaitFor = "Press any key" },
         @{ Label = "AckAuth";     Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
@@ -672,10 +684,12 @@ try {
         @{ Label = "AckSave1";    Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
         @{ Label = "SaveAll2";    Keys = "13`r";  WaitMs = 300; WaitFor = "Press any key" },
         @{ Label = "AckSave2";    Keys = "`r";    WaitMs = 250; WaitFor = "ADMINISTRATOR DASHBOARD" },
-        @{ Label = "ExitAdmin";   Keys = "0`r";   WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "ExitAdmin";   Keys = "0`r";   WaitMs = 250; WaitFor = "Enter Card Number" },
+        @{ Label = "Pick1001";    Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
         @{ Label = "Login4567";   Keys = "4567`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "TimeoutHit";  Keys = "";       SleepBeforeMs = 2600; WaitMs = 400; WaitFor = "Session timed out" },
-        @{ Label = "AckTimeout";  Keys = "`r";     WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "AckTimeout";  Keys = "`r";     WaitMs = 250; WaitFor = "Enter Card Number" },
+        @{ Label = "Pick1001Lck"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
         @{ Label = "Lock1";       Keys = "9999`r"; WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "AckL1";       Keys = "`r";    WaitMs = 200; WaitFor = "Enter 4-Digit PIN" },
         @{ Label = "Lock2";       Keys = "8888`r"; WaitMs = 250; WaitFor = "Press any key" },
@@ -695,7 +709,8 @@ try {
     [System.IO.File]::WriteAllBytes($DataFile, [byte[]](1,2,3,4,5,6,7,8,9,10))
 
     $stepsG2 = @(
-        @{ Label = "LoginAfterExp"; Keys = "4567`r"; WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "LoginAfterExp";  Keys = "4567`r"; WaitMs = 500; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "BalAfterRec";   Keys = "1`r";    WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "AckBal";        Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "ChoiceExit";    Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
@@ -735,7 +750,8 @@ try {
     [System.IO.File]::WriteAllBytes($DataFile, $v1Bytes)
 
     $stepsG3 = @(
-        @{ Label = "LoginMigrated"; Keys = "1234`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "SelectCard1001"; Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "LoginMigrated";  Keys = "1234`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "BalMigrated";   Keys = "1`r";    WaitMs = 250; WaitFor = "Press any key" },
         @{ Label = "AckBalMig";     Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
         @{ Label = "ChoiceExit";    Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
@@ -746,6 +762,35 @@ try {
 
     Assert-StepContains $resG3.Screens "INITIAL"     "migrated to v2 format"                      "Migration: Legacy 240-byte v1 accounts.dat auto-migrated"
     Assert-StepContains $resG3.Screens "BalMigrated" "Current Available Balance\s+:\s+PKR 7777"  "Migration: Preserves legacy v1 balance PKR 7777"
+
+    # G4: Verify PIN change on fresh start persists automatically across restart
+    Get-ChildItem (Join-Path $ProjectRoot "data") -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $stepsG4a = @(
+        @{ Label = "Select1001";    Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "Login1234";     Keys = "1234`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "OpenSet";       Keys = "8`r";    WaitMs = 250; WaitFor = "Select setting option" },
+        @{ Label = "OpenChgPin";    Keys = "1`r";    WaitMs = 250; WaitFor = "Enter Current 4-Digit PIN" },
+        @{ Label = "OldPin";        Keys = "1234`r"; WaitMs = 200; WaitFor = "Enter New 4-Digit PIN" },
+        @{ Label = "NewPin";        Keys = "6789`r"; WaitMs = 200; WaitFor = "Confirm New 4-Digit PIN" },
+        @{ Label = "CfmPin";        Keys = "6789`r"; WaitMs = 400; WaitFor = "Press any key" },
+        @{ Label = "AckChg";        Keys = "`r";     WaitMs = 250; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ExitG4a";       Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";          Keys = "`r";     WaitMs = 350 }
+    )
+    $resG4a = Run-AtmSession -Steps $stepsG4a
+    Assert-StepContains $resG4a.Screens "CfmPin" "Account PIN updated successfully" "PIN Change: Updates 1234 -> 6789 on fresh run"
+
+    $stepsG4b = @(
+        @{ Label = "Select1001";    Keys = "1001`r"; WaitMs = 250; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "TryOldPin";     Keys = "1234`r"; WaitMs = 250; WaitFor = "Press any key" },
+        @{ Label = "AckOldFail";    Keys = "`r";     WaitMs = 200; WaitFor = "Enter 4-Digit PIN" },
+        @{ Label = "LoginNewPin";   Keys = "6789`r"; WaitMs = 400; WaitFor = "SELECT A TRANSACTION" },
+        @{ Label = "ExitG4b";       Keys = "4`r";    WaitMs = 250; WaitFor = "Thank you for banking" },
+        @{ Label = "Exit";          Keys = "`r";     WaitMs = 350 }
+    )
+    $resG4b = Run-AtmSession -Steps $stepsG4b
+    Assert-StepContains $resG4b.Screens "TryOldPin"   "Incorrect PIN entered" "PIN Persistence: Old PIN 1234 rejected after restart"
+    Assert-StepContains $resG4b.Screens "LoginNewPin" "SELECT A TRANSACTION"  "PIN Persistence: New PIN 6789 logs in after restart"
 } finally {
     # Always restore clean factory state after test run
     Get-ChildItem (Join-Path $ProjectRoot "data") -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
